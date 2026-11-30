@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/verify"
@@ -43,8 +43,8 @@ type personalLinks struct {
 }
 
 type personalLink struct {
-	s    *discordgo.Session
-	i    *discordgo.Interaction
+	s    *discord.Session
+	i    *discord.Interaction
 	stop chan struct{}
 }
 
@@ -63,7 +63,7 @@ func countdown(left time.Duration) string {
 }
 
 // onViewMaterials answers a sticky's "Προβολή υλικού μαθήματος" button.
-func (h *Handler) onViewMaterials(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onViewMaterials(s *discord.Session, i *discord.InteractionCreate) {
 	userID := bot.ActorID(i)
 	// The study space belongs to Steki: a press from anywhere else (a DM, or
 	// another server the bot is in) never gets a link.
@@ -111,7 +111,7 @@ func (h *Handler) onViewMaterials(s *discordgo.Session, i *discordgo.Interaction
 }
 
 // onMCPGuide answers the MCP announcement's "Οδηγίες σύνδεσης" button.
-func (h *Handler) onMCPGuide(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onMCPGuide(s *discord.Session, i *discord.InteractionCreate) {
 	userID := bot.ActorID(i)
 	if userID == "" || !h.mcpEnabled() {
 		h.RespondNow(s, i, "Οι οδηγίες δεν είναι διαθέσιμες αυτή τη στιγμή. Δοκίμασε ξανά σε λίγο.")
@@ -132,29 +132,29 @@ func (h *Handler) onMCPGuide(s *discordgo.Session, i *discordgo.InteractionCreat
 
 // sendPersonalLink replies to the member alone with the link, and deletes the
 // reply once the link is followed or has run out.
-func (h *Handler) sendPersonalLink(s *discordgo.Session, i *discordgo.InteractionCreate, tokenID, text, label, emoji, link string) {
+func (h *Handler) sendPersonalLink(s *discord.Session, i *discord.InteractionCreate, tokenID, text, label, emoji, link string) {
 	h.sendLinkReply(s, i, false, tokenID, text, label, emoji, link)
 }
 
 // sendLinkReply is sendPersonalLink for an interaction answered either now or,
 // with deferred, by filling in a reply acknowledged earlier.
-func (h *Handler) sendLinkReply(s *discordgo.Session, i *discordgo.InteractionCreate, deferred bool, tokenID, text, label, emoji, link string) {
+func (h *Handler) sendLinkReply(s *discord.Session, i *discord.InteractionCreate, deferred bool, tokenID, text, label, emoji, link string) {
 	expires := time.Now().Add(personalLinkTTL)
 	content := countdown(personalLinkTTL) + text
-	components := []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: label, Style: discordgo.LinkButton, URL: link, Emoji: &discordgo.ComponentEmoji{Name: emoji}},
+	components := []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{Label: label, Style: discord.LinkButton, URL: link, Emoji: &discord.ComponentEmoji{Name: emoji}},
 	}}}
-	mentions := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}
+	mentions := &discord.MessageAllowedMentions{Parse: []discord.AllowedMentionType{}}
 	var err error
 	if deferred {
-		_, err = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+		_, err = s.InteractionResponseEdit(i.Interaction, &discord.WebhookEdit{
 			Content: &content, Components: &components, AllowedMentions: mentions,
 		})
 	} else {
-		err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{
-				Content: content, Flags: discordgo.MessageFlagsEphemeral,
+		err = s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+			Type: discord.InteractionResponseChannelMessageWithSource,
+			Data: &discord.InteractionResponseData{
+				Content: content, Flags: discord.MessageFlagsEphemeral,
 				Components: components, AllowedMentions: mentions,
 			},
 		})
@@ -197,7 +197,7 @@ func (h *Handler) countDown(l *personalLink, tokenID, text string, expires time.
 			}
 			content := countdown(left) + text
 			ctx, cancel := h.Ctx()
-			_, err := l.s.InteractionResponseEdit(l.i, &discordgo.WebhookEdit{Content: &content}, discordgo.WithContext(ctx))
+			_, err := l.s.InteractionResponseEdit(l.i, &discord.WebhookEdit{Content: &content}, discord.WithContext(ctx))
 			cancel()
 			if err != nil {
 				// Most likely dismissed by the member; nothing left to update.
@@ -227,14 +227,14 @@ func (h *Handler) dropPersonalLink(tokenID string) {
 	h.Safely("personal_link_delete", func() {
 		ctx, cancel := h.Ctx()
 		defer cancel()
-		if err := l.s.InteractionResponseDelete(l.i, discordgo.WithContext(ctx)); err != nil {
+		if err := l.s.InteractionResponseDelete(l.i, discord.WithContext(ctx)); err != nil {
 			h.Log.Debug("personal link: delete reply", "error", err)
 		}
 	})
 }
 
 // profileOf is how the material page shows a member.
-func profileOf(m *discordgo.Member, guildID string) verify.Profile {
+func profileOf(m *discord.Member, guildID string) verify.Profile {
 	if m == nil || m.User == nil {
 		return verify.Profile{}
 	}
@@ -248,13 +248,13 @@ func profileOf(m *discordgo.Member, guildID string) verify.Profile {
 }
 
 // ProfileSource returns the verify.ProfileSource that finds members through s.
-func (h *Handler) ProfileSource(s *discordgo.Session) verify.ProfileSource {
+func (h *Handler) ProfileSource(s *discord.Session) verify.ProfileSource {
 	return profileSource{h: h, s: s}
 }
 
 type profileSource struct {
 	h *Handler
-	s *discordgo.Session
+	s *discord.Session
 }
 
 // MemberProfile returns how the material page shows a member.
@@ -270,7 +270,7 @@ func (p profileSource) MemberProfile(ctx context.Context, guildID, userID string
 // channel's study space as another member sees it: their titles, notes and
 // ink, read-only. The page saves nothing, files no reports and is not counted
 // as present, and every use is logged for the moderators.
-func (h *Handler) cmdMaterialsViewAs(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsViewAs(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	if !h.stickyEnabled() {
 		h.Reply(s, i, "Ο χώρος μελέτης δεν είναι διαθέσιμος αυτή τη στιγμή.")
 		return

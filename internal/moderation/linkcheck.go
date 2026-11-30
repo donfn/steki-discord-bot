@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // timeoutDuration is how long a member is muted after posting a blacklisted
@@ -40,8 +40,8 @@ func URLs(text string) []string {
 
 // SafeMentions lets the bot's messages ping the users they name but never
 // @everyone, @here or a role, whatever member-written text they quote.
-var SafeMentions = &discordgo.MessageAllowedMentions{
-	Parse: []discordgo.AllowedMentionType{discordgo.AllowedMentionTypeUsers},
+var SafeMentions = &discord.MessageAllowedMentions{
+	Parse: []discord.AllowedMentionType{discord.AllowedMentionTypeUsers},
 }
 
 // Quote makes member text safe to embed in a ``` code block: backticks that
@@ -63,7 +63,7 @@ func Quote(s string) string {
 // Text is everything a member authored in a message: its content and, for a
 // forwarded message, the forwarded content, which Discord carries separately
 // and which would otherwise slip past every check.
-func Text(m *discordgo.Message) string {
+func Text(m *discord.Message) string {
 	parts := []string{m.Content}
 	for _, snap := range m.MessageSnapshots {
 		if snap.Message != nil && snap.Message.Content != "" {
@@ -74,7 +74,7 @@ func Text(m *discordgo.Message) string {
 }
 
 // Attachments returns a message's attachments, including forwarded ones.
-func Attachments(m *discordgo.Message) []*discordgo.MessageAttachment {
+func Attachments(m *discord.Message) []*discord.MessageAttachment {
 	out := m.Attachments
 	for _, snap := range m.MessageSnapshots {
 		if snap.Message != nil {
@@ -132,7 +132,7 @@ func (l *LinkChecker) Flag(text string) (matched string, ok bool) {
 }
 
 // Check reports whether the message was removed.
-func (l *LinkChecker) Check(s *discordgo.Session, m *discordgo.Message) bool {
+func (l *LinkChecker) Check(s *discord.Session, m *discord.Message) bool {
 	if m.Author == nil || m.Author.Bot || m.GuildID == "" {
 		return false
 	}
@@ -154,7 +154,7 @@ const (
 )
 
 // punish warns the member, times them out and removes the message.
-func (l *LinkChecker) punish(s *discordgo.Session, m *discordgo.Message, text string, kind hitKind, matched string) {
+func (l *LinkChecker) punish(s *discord.Session, m *discord.Message, text string, kind hitKind, matched string) {
 	quoted := Quote(truncateRunes(text, 1000))
 	reason, modReason := "περιέχει συνδέσμους με μη επιτρεπτές λέξεις",
 		fmt.Sprintf("σύνδεσμο με μη επιτρεπτή λέξη (`%s`)", matched)
@@ -171,7 +171,7 @@ func (l *LinkChecker) punish(s *discordgo.Session, m *discordgo.Message, text st
 		m.Author.ID, quoted, reason)
 
 	if dm, err := s.UserChannelCreate(m.Author.ID); err == nil {
-		if _, err := s.ChannelMessageSendComplex(dm.ID, &discordgo.MessageSend{
+		if _, err := s.ChannelMessageSendComplex(dm.ID, &discord.MessageSend{
 			Content: warning, AllowedMentions: SafeMentions,
 		}); err != nil {
 			l.log.Debug("link warning DM failed", "user_id", m.Author.ID, "error", err)

@@ -1,6 +1,8 @@
 package tokens
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +74,69 @@ func TestIssuerCannotCheckWebTokens(t *testing.T) {
 	}
 	if _, err := NewIssuer(internal).Parse(raw); err == nil {
 		t.Fatal("an issuer accepted a token it holds no key for")
+	}
+}
+
+func TestCaptchaRoundTripAndHardening(t *testing.T) {
+	tk := New(jwtKey, internal)
+	ch, err := tk.NewChallenge("link-42")
+	if err != nil {
+		t.Fatalf("NewChallenge: %v", err)
+	}
+	if ch.Parameters.Algorithm != ChallengeAlgorithm || ch.Parameters.Cost != ChallengeCost || ch.Parameters.KeyLength != 32 {
+		t.Fatalf("unexpected challenge params: %+v", ch.Parameters)
+	}
+	if ch.Signature == "" || ch.Parameters.KeySignature == "" {
+		t.Fatalf("missing signatures: %+v", ch)
+	}
+
+	sol, err := SolveChallenge(ch)
+	if err != nil {
+		t.Fatalf("SolveChallenge: %v", err)
+	}
+	encode := func(p Payload) string {
+		b, _ := json.Marshal(p)
+		return base64.StdEncoding.EncodeToString(b)
+	}
+
+	// Wrong linkID is rejected (and does not spend the challenge).
+	validPayload := encode(Payload{Challenge: ch, Solution: sol})
+	if tk.CheckSolution(validPayload, "other-link") {
+		t.Fatal("accepted solution for wrong linkID")
+	}
+
+	// Tampered derivedKey is rejected.
+	badKeySol := sol
+	badKeySol.DerivedKey = strings.Repeat("00", 32)
+	if tk.CheckSolution(encode(Payload{Challenge: ch, Solution: badKeySol}), "link-42") {
+		t.Fatal("accepted solution with wrong derivedKey")
+	}
+
+	// Tampered parameters (e.g. expiresAt) fails HMAC signature check.
+	tamperedCh := ch
+	tamperedCh.Parameters.ExpiresAt += 3600
+	if tk.CheckSolution(encode(Payload{Challenge: tamperedCh, Solution: sol}), "link-42") {
+		t.Fatal("accepted challenge with tampered expiresAt")
+	}
+
+	// Valid solution succeeds once, then replay is rejected.
+	if !tk.CheckSolution(validPayload, "link-42") {
+		t.Fatal("rejected valid solution")
+	}
+	if tk.CheckSolution(validPayload, "link-42") {
+		t.Fatal("accepted replayed solution")
+	}
+
+	// Expired challenge (even if legitimately signed) is rejected.
+	expCh := ch
+	expCh.Parameters.ExpiresAt = time.Now().Add(-time.Minute).Unix()
+	sigSecret, _ := tk.challengeSecrets()
+	paramsJSON, err := canonicalParamsJSON(expCh.Parameters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expCh.Signature = hmacSHA256Hex(sigSecret, paramsJSON)
+	if tk.CheckSolution(encode(Payload{Challenge: expCh, Solution: sol}), "link-42") {
+		t.Fatal("accepted expired challenge")
 	}
 }

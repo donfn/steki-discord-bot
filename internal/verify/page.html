@@ -9,9 +9,7 @@
 <meta name="theme-color" content="#1A1916" media="(prefers-color-scheme: dark)">
 <title>στέκι · Επιβεβαίωση</title>
 <link rel="icon" href="/verify/logo.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="/verify/assets/fonts/fonts.css">
 <style>
   /* Hallmark · genre: editorial · macrostructure: Plain Sheet · nav: none · footer: none
    * theme: custom (warm paper, ink, brand yellow on the main action only) · enrichment: none
@@ -309,7 +307,7 @@
 </main>
 
 {{if eq .State "ready"}}
-<script nonce="{{.Nonce}}" type="module" src="https://cdn.jsdelivr.net/npm/altcha@3.3.0/dist/main/altcha.i18n.min.js"
+<script nonce="{{.Nonce}}" type="module" src="/verify/assets/altcha@3.3.0/dist/main/altcha.i18n.min.js"
   integrity="sha384-0Krq/S5zXHBeNssopqXEi88IwrdS4xoXSyYrKr6KdRZFhhDHIpSuyHkkcERLXegU"
   crossorigin="anonymous"></script>
 <script nonce="{{.Nonce}}">

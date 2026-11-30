@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"steki-bot/internal/jwt"
 )
 
 const (
@@ -540,10 +540,10 @@ func TestMetadataAndJWKS(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &set); err != nil || len(set.Keys) != 1 || set.Keys[0].Alg != "EdDSA" {
 		t.Fatalf("jwks = %s", body)
 	}
-	tok, _ := e.mcp.sig.sign(typAccess, accessClaims{RegisteredClaims: e.mcp.claims(e.mcp.resource, memberID, time.Hour)})
-	parsed, _, err := jwt.NewParser().ParseUnverified(tok, &accessClaims{})
-	if err != nil || parsed.Header["kid"] != set.Keys[0].Kid {
-		t.Errorf("kid = %v, jwks kid = %s (%v)", parsed.Header["kid"], set.Keys[0].Kid, err)
+	tok, _ := e.mcp.sig.sign(typAccess, &accessClaims{RegisteredClaims: e.mcp.claims(e.mcp.resource, memberID, time.Hour)})
+	hdr, err := jwt.ParseHeader(tok)
+	if err != nil || hdr.Kid != set.Keys[0].Kid {
+		t.Errorf("kid = %v, jwks kid = %s (%v)", hdr.Kid, set.Keys[0].Kid, err)
 	}
 
 	// The key is the same after a "restart", so tokens survive a deploy.

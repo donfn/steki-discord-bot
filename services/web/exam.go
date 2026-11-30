@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/config"
@@ -29,37 +29,37 @@ const examUndoPrefix = "matexam:undo:"
 var examMu sync.Mutex
 
 // examCard is the log-channel message for one award.
-func examCard(m *store.Material, v materials.Verdict, imageURL string) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
+func examCard(m *store.Material, v materials.Verdict, imageURL string) (*discord.MessageEmbed, []discord.MessageComponent) {
 	desc, color := "Το Gemini είναι σίγουρο ότι η εικόνα δείχνει θέματα τελικών εξετάσεων.", 0x2ECC71
 	if v.Exam != materials.ExamSure {
 		desc, color = "Το Gemini **δεν είναι σίγουρο** ότι η εικόνα δείχνει θέματα τελικών εξετάσεων. Ο ρόλος δόθηκε· αν δεν ισχύει, ανάκλησέ τον.", 0xE67E22
 	}
-	e := &discordgo.MessageEmbed{
+	e := &discord.MessageEmbed{
 		Title:       "🎓 Ρόλος για θέματα εξετάσεων",
 		Description: desc,
 		Color:       color,
-		Fields: []*discordgo.MessageEmbedField{
+		Fields: []*discord.MessageEmbedField{
 			{Name: "Μέλος", Value: "<@" + m.UploaderID + ">", Inline: true},
 			{Name: "Κανάλι", Value: "<#" + m.ChannelID + ">", Inline: true},
 			{Name: "Μήνυμα", Value: "[άνοιγμα](https://discord.com/channels/" + m.GuildID + "/" + m.ChannelID + "/" + m.MessageID + ")", Inline: true},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: m.Filename},
+		Footer: &discord.MessageEmbedFooter{Text: m.Filename},
 	}
 	if v.Note != "" {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Τι είδε", Value: bot.TruncateRunes(v.Note, 300)})
+		e.Fields = append(e.Fields, &discord.MessageEmbedField{Name: "Τι είδε", Value: bot.TruncateRunes(v.Note, 300)})
 	}
 	if imageURL != "" {
-		e.Image = &discordgo.MessageEmbedImage{URL: imageURL}
+		e.Image = &discord.MessageEmbedImage{URL: imageURL}
 	}
-	return e, []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: "Ανάκληση ρόλου", Style: discordgo.DangerButton, CustomID: examUndoPrefix + m.UploaderID},
+	return e, []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{Label: "Ανάκληση ρόλου", Style: discord.DangerButton, CustomID: examUndoPrefix + m.UploaderID},
 	}}}
 }
 
 // awardExamRole gives the uploader of an exam photo the role and reports it. A
 // member who already has the role, or has left, is left alone and nothing is
 // posted.
-func (h *Handler) awardExamRole(s *discordgo.Session, m *store.Material, v materials.Verdict) {
+func (h *Handler) awardExamRole(s *discord.Session, m *store.Material, v materials.Verdict) {
 	examMu.Lock()
 	defer examMu.Unlock()
 	ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
@@ -68,7 +68,7 @@ func (h *Handler) awardExamRole(s *discordgo.Session, m *store.Material, v mater
 
 	// Asked of Discord, not the cache, which may not yet show a role granted a
 	// moment ago for the previous image.
-	member, err := s.GuildMember(m.GuildID, m.UploaderID, discordgo.WithContext(ctx))
+	member, err := s.GuildMember(m.GuildID, m.UploaderID, discord.WithContext(ctx))
 	switch {
 	case dc.IsMissingResource(err):
 		return // left the server
@@ -90,20 +90,20 @@ func (h *Handler) awardExamRole(s *discordgo.Session, m *store.Material, v mater
 		url = m.SourceURL
 	}
 	embed, components := examCard(m, v, url)
-	send := &discordgo.MessageSend{
-		Embeds: []*discordgo.MessageEmbed{embed}, Components: components,
-		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	send := &discord.MessageSend{
+		Embeds: []*discord.MessageEmbed{embed}, Components: components,
+		AllowedMentions: &discord.MessageAllowedMentions{},
 	}
 	if v.Exam == materials.ExamSure {
-		send.Flags = discordgo.MessageFlagsSuppressNotifications
+		send.Flags = discord.MessageFlagsSuppressNotifications
 	}
-	if _, err := s.ChannelMessageSendComplex(config.LogChannelID, send, discordgo.WithContext(ctx)); err != nil {
+	if _, err := s.ChannelMessageSendComplex(config.LogChannelID, send, discord.WithContext(ctx)); err != nil {
 		log.Error("exam: post report", "error", err)
 	}
 }
 
 // onExamUndo takes the role back on an admin's click and closes the report.
-func (h *Handler) onExamUndo(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onExamUndo(s *discord.Session, i *discord.InteractionCreate) {
 	userID := strings.TrimPrefix(i.MessageComponentData().CustomID, examUndoPrefix)
 	if !h.InHomeGuild(i.GuildID) || i.Member == nil || !bot.HasAnyRole(i.Member, []string{bot.StaffRoleID, bot.ModRoleID}) {
 		h.RespondNow(s, i, "⛔ Μόνο η Ομάδα Διαχείρισης μπορεί να ανακαλέσει τον ρόλο.")
@@ -112,7 +112,7 @@ func (h *Handler) onExamUndo(s *discordgo.Session, i *discordgo.InteractionCreat
 	ctx, cancel := h.CtxTimeout(bot.DBTimeout)
 	defer cancel()
 	err := h.Retry(ctx, "member.role.remove", func() error {
-		return s.GuildMemberRoleRemove(i.GuildID, userID, bot.ExamRoleID, discordgo.WithContext(ctx))
+		return s.GuildMemberRoleRemove(i.GuildID, userID, bot.ExamRoleID, discord.WithContext(ctx))
 	})
 	if err != nil && !dc.IsMissingResource(err) {
 		h.Log.Error("exam: revoke role", "user_id", userID, "error", err)
@@ -120,18 +120,18 @@ func (h *Handler) onExamUndo(s *discordgo.Session, i *discordgo.InteractionCreat
 		return
 	}
 	who := bot.ActorID(i)
-	embed := &discordgo.MessageEmbed{Title: "🎓 Ρόλος για θέματα εξετάσεων"}
+	embed := &discord.MessageEmbed{Title: "🎓 Ρόλος για θέματα εξετάσεων"}
 	if len(i.Message.Embeds) > 0 {
 		cp := *i.Message.Embeds[0]
 		embed = &cp
 	}
 	embed.Color = 0xE74C3C
 	embed.Description = "↩️ Ο ρόλος αφαιρέθηκε από <@" + who + ">."
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{
-			Embeds: []*discordgo.MessageEmbed{embed}, Components: []discordgo.MessageComponent{},
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
+	if err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseUpdateMessage,
+		Data: &discord.InteractionResponseData{
+			Embeds: []*discord.MessageEmbed{embed}, Components: []discord.MessageComponent{},
+			AllowedMentions: &discord.MessageAllowedMentions{},
 		},
 	}); err != nil {
 		h.Log.Warn("exam: update report", "error", err)

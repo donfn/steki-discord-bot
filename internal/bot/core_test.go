@@ -3,22 +3,22 @@ package bot
 import (
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/config"
 )
 
 func TestGuardRecoversPanics(t *testing.T) {
 	h := &Core{Log: discardLogger()}
-	fn := Guard(h, "test", func(*discordgo.Session, *discordgo.Ready) { panic("boom") })
-	fn(nil, &discordgo.Ready{}) // must not propagate
+	fn := Guard(h, "test", func(*discord.Session, *discord.Ready) { panic("boom") })
+	fn(nil, &discord.Ready{}) // must not propagate
 }
 
 func TestIsHomeGuild(t *testing.T) {
-	home := &discordgo.Guild{ID: "1", Channels: []*discordgo.Channel{
+	home := &discord.Guild{ID: "1", Channels: []*discord.Channel{
 		{ID: "general"}, {ID: config.RegisterCategoryID},
 	}}
-	other := &discordgo.Guild{ID: "2", Channels: []*discordgo.Channel{{ID: "general"}}}
+	other := &discord.Guild{ID: "2", Channels: []*discord.Channel{{ID: "general"}}}
 
 	if !IsHomeGuild(home) {
 		t.Error("the guild owning the register category was not recognised")
@@ -44,13 +44,13 @@ func TestOnHomeRunsOnce(t *testing.T) {
 	c := NewCore(discardLogger(), nil, nil)
 	t.Cleanup(c.Stop)
 	runs := 0
-	c.OnHome = func(*discordgo.Session) { runs++ }
-	home := &discordgo.GuildCreate{Guild: &discordgo.Guild{
-		ID: "g1", Channels: []*discordgo.Channel{{ID: config.RegisterCategoryID}},
+	c.OnHome = func(*discord.Session) { runs++ }
+	home := &discord.GuildCreate{Guild: &discord.Guild{
+		ID: "g1", Channels: []*discord.Channel{{ID: config.RegisterCategoryID}},
 	}}
 	c.onGuildCreate(nil, home)
 	c.onGuildCreate(nil, home)
-	c.onResumed(nil, &discordgo.Resumed{})
+	c.onResumed(nil, &discord.Resumed{})
 	if runs != 1 {
 		t.Errorf("OnHome ran %d times, want once", runs)
 	}

@@ -40,6 +40,9 @@ func TestToJPEGPNG(t *testing.T) {
 }
 
 func TestToJPEGWebP(t *testing.T) {
+	if _, err := exec.LookPath("dwebp"); err != nil {
+		t.Skip("libwebp tools not installed")
+	}
 	// A 1x1 lossless WebP.
 	data, _ := base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
 	out, err := ToJPEG(context.Background(), data)

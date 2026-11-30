@@ -18,11 +18,9 @@
 </script>
 <title>στέκι{{if .Channel}} · Υλικό · {{.Channel}}{{end}}</title>
 <link rel="icon" href="/verify/logo.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="/verify/assets/fonts/fonts.css">
 {{if eq .State "ready"}}
-<link rel="modulepreload" nonce="{{.Nonce}}" href="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs"
+<link rel="modulepreload" nonce="{{.Nonce}}" href="/verify/assets/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs"
   integrity="sha384-z/XbAtvhBXJoK+yvYimnFuTCF6/2wTCDSIFD09/HtIfwFtvDKOMdAe5Z3wOChkmW" crossorigin="anonymous">
 {{end}}
 <style>
@@ -1207,7 +1205,7 @@
 
 <script type="application/json" id="data">{"files":{{.Files}},"total":{{.Total}},"notes":{{.Notes}},"socket":{{.Socket}},"socketExp":{{.SocketExp}},"viewOnly":{{.ViewOnly}}}</script>
 <script nonce="{{.Nonce}}" type="module">
-  const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/';
+  const PDFJS = '/verify/assets/pdfjs-dist@4.10.38/';
   const PDFJS_LIB = PDFJS + 'legacy/build/pdf.min.mjs';
   const PDFJS_WORKER = PDFJS + 'legacy/build/pdf.worker.min.mjs';
   const PDFJS_WORKER_SRI = 'sha384-vbNBYP03jHFPlgtK4qSXtazEmGfmpTWlSsfq9OiU20MroW/Q9TbaEXiM7PpeWg+6';
@@ -3022,13 +3020,13 @@
       if (name === 'katex') {
         const css = document.createElement('link');
         css.rel = 'stylesheet';
-        css.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css';
+        css.href = '/verify/assets/katex@0.16.11/dist/katex.min.css';
         css.integrity = 'sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+';
         css.crossOrigin = 'anonymous';
         document.head.append(css);
       }
       const js = document.createElement('script');
-      js.src = 'https://cdn.jsdelivr.net/npm/' + NOTE_LIBS[name][0];
+      js.src = '/verify/assets/' + NOTE_LIBS[name][0];
       js.integrity = NOTE_LIBS[name][1];
       js.crossOrigin = 'anonymous';
       js.onload = () => resolve(window[name]);

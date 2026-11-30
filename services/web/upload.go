@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/materials"
@@ -87,11 +87,11 @@ func examTitle(now time.Time) string {
 
 // rawComponent marshals a component discordgo has no type for.
 type rawComponent struct {
-	kind discordgo.ComponentType
+	kind discord.ComponentType
 	body map[string]any
 }
 
-func (c rawComponent) Type() discordgo.ComponentType { return c.kind }
+func (c rawComponent) Type() discord.ComponentType { return c.kind }
 
 func (c rawComponent) MarshalJSON() ([]byte, error) {
 	body := map[string]any{"type": c.kind}
@@ -102,8 +102,8 @@ func (c rawComponent) MarshalJSON() ([]byte, error) {
 }
 
 const (
-	labelComponent      discordgo.ComponentType = 18
-	fileUploadComponent discordgo.ComponentType = 19
+	labelComponent      discord.ComponentType = 18
+	fileUploadComponent discord.ComponentType = 19
 )
 
 // label wraps a form field with its label, as the new modal layout wants.
@@ -116,7 +116,7 @@ func label(text, description string, child map[string]any) rawComponent {
 }
 
 // openUploadForm answers the upload button with the form.
-func (h *Handler) openUploadForm(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) openUploadForm(s *discord.Session, i *discord.InteractionCreate) {
 	if h.mat == nil || !h.InHomeGuild(i.GuildID) || i.Member == nil {
 		return
 	}
@@ -141,9 +141,9 @@ func (h *Handler) openUploadForm(s *discordgo.Session, i *discordgo.InteractionC
 	}
 
 	title := map[string]any{
-		"type":        discordgo.TextInputComponent,
+		"type":        discord.TextInputComponent,
 		"custom_id":   uploadTitleID,
-		"style":       discordgo.TextInputShort,
+		"style":       discord.TextInputShort,
 		"min_length":  1,
 		"max_length":  uploadTitleMax,
 		"required":    true,
@@ -152,12 +152,12 @@ func (h *Handler) openUploadForm(s *discordgo.Session, i *discordgo.InteractionC
 	if v := examTitle(time.Now()); v != "" {
 		title["value"] = v
 	}
-	err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseModal,
-		Data: &discordgo.InteractionResponseData{
+	err = s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseModal,
+		Data: &discord.InteractionResponseData{
 			CustomID: uploadModalID,
 			Title:    "Ανέβασμα υλικού",
-			Components: []discordgo.MessageComponent{
+			Components: []discord.MessageComponent{
 				label("Τίτλος", "Εμφανίζεται πάνω από τα αρχεία στο κανάλι.", title),
 				label("Αρχεία", "PDF ή εικόνες (JPG, PNG, WebP, HEIC), έως 10 αρχεία.", map[string]any{
 					"type":       fileUploadComponent,
@@ -177,13 +177,13 @@ func (h *Handler) openUploadForm(s *discordgo.Session, i *discordgo.InteractionC
 
 // uploadSubmit is the part of a raw modal submit the upload needs.
 type uploadSubmit struct {
-	ID        string                    `json:"id"`
-	AppID     string                    `json:"application_id"`
-	Type      discordgo.InteractionType `json:"type"`
-	Token     string                    `json:"token"`
-	GuildID   string                    `json:"guild_id"`
-	ChannelID string                    `json:"channel_id"`
-	Member    *discordgo.Member         `json:"member"`
+	ID        string                  `json:"id"`
+	AppID     string                  `json:"application_id"`
+	Type      discord.InteractionType `json:"type"`
+	Token     string                  `json:"token"`
+	GuildID   string                  `json:"guild_id"`
+	ChannelID string                  `json:"channel_id"`
+	Member    *discord.Member         `json:"member"`
 	Data      struct {
 		CustomID   string `json:"custom_id"`
 		Components []struct {
@@ -194,7 +194,7 @@ type uploadSubmit struct {
 			} `json:"component"`
 		} `json:"components"`
 		Resolved struct {
-			Attachments map[string]*discordgo.MessageAttachment `json:"attachments"`
+			Attachments map[string]*discord.MessageAttachment `json:"attachments"`
 		} `json:"resolved"`
 	} `json:"data"`
 }
@@ -210,7 +210,7 @@ func (u *uploadSubmit) field(id string) (value string, values []string) {
 }
 
 // onRawEvent picks the upload form's submits out of the raw gateway stream.
-func (h *Handler) onRawEvent(s *discordgo.Session, e *discordgo.Event) {
+func (h *Handler) onRawEvent(s *discord.Session, e *discord.Event) {
 	if e.Type != "INTERACTION_CREATE" || !bytes.Contains(e.RawData, []byte(uploadModalID)) {
 		return
 	}
@@ -219,15 +219,15 @@ func (h *Handler) onRawEvent(s *discordgo.Session, e *discordgo.Event) {
 		h.Log.Error("upload: decode submit", "error", err)
 		return
 	}
-	if u.Type != discordgo.InteractionModalSubmit || u.Data.CustomID != uploadModalID {
+	if u.Type != discord.InteractionModalSubmit || u.Data.CustomID != uploadModalID {
 		return
 	}
 	h.onUploadSubmit(s, &u)
 }
 
 // onUploadSubmit posts the uploaded files to the channel.
-func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
-	i := &discordgo.Interaction{ID: u.ID, AppID: u.AppID, Token: u.Token, Type: u.Type}
+func (h *Handler) onUploadSubmit(s *discord.Session, u *uploadSubmit) {
+	i := &discord.Interaction{ID: u.ID, AppID: u.AppID, Token: u.Token, Type: u.Type}
 	if h.mat == nil || !h.InHomeGuild(u.GuildID) || u.Member == nil || u.Member.User == nil {
 		return
 	}
@@ -236,18 +236,18 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 	// discordgo cannot decode this form, so it never reaches onInteractionCreate.
 	h.Track("discord_interaction", map[string]any{
 		"guild_id": u.GuildID, "channel_id": u.ChannelID,
-		"kind": discordgo.InteractionModalSubmit.String(), "custom_id": uploadModalID,
+		"kind": discord.InteractionModalSubmit.String(), "custom_id": uploadModalID,
 	})
 
-	if err := s.InteractionRespond(i, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
+	if err := s.InteractionRespond(i, &discord.InteractionResponse{
+		Type: discord.InteractionResponseDeferredChannelMessageWithSource,
+		Data: &discord.InteractionResponseData{Flags: discord.MessageFlagsEphemeral},
 	}); err != nil {
 		log.Error("upload: acknowledge", "error", err)
 		return
 	}
 	answer := func(text string) {
-		if _, err := s.InteractionResponseEdit(i, &discordgo.WebhookEdit{Content: &text}); err != nil {
+		if _, err := s.InteractionResponseEdit(i, &discord.WebhookEdit{Content: &text}); err != nil {
 			log.Warn("upload: reply", "error", err)
 		}
 	}
@@ -298,7 +298,7 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 		return
 	}
 	limit := h.uploadLimit(s, u.GuildID)
-	var files []*discordgo.MessageAttachment
+	var files []*discord.MessageAttachment
 	var total int64
 	for _, id := range ids {
 		a := u.Data.Resolved.Attachments[id]
@@ -319,10 +319,10 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 		return
 	}
 
-	send := &discordgo.MessageSend{
+	send := &discord.MessageSend{
 		Content: fmt.Sprintf("📚 **%s**\nΑνέβηκε από <@%s>", escapeMarkdown(title), userID),
 		// The credit is shown, not pinged: the uploader knows.
-		AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}},
+		AllowedMentions: &discord.MessageAllowedMentions{Parse: []discord.AllowedMentionType{}},
 	}
 	var posted int64
 	for _, a := range files {
@@ -356,10 +356,10 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 				"Ανέβασέ τα σε μικρότερες ομάδες.", formatBytes(limit)))
 			return
 		}
-		send.Files = append(send.Files, &discordgo.File{Name: name, ContentType: ctype, Reader: bytes.NewReader(body)})
+		send.Files = append(send.Files, &discord.File{Name: name, ContentType: ctype, Reader: bytes.NewReader(body)})
 	}
 
-	msg, err := s.ChannelMessageSendComplex(ch.ID, send, discordgo.WithContext(ctx))
+	msg, err := s.ChannelMessageSendComplex(ch.ID, send, discord.WithContext(ctx))
 	send.Files = nil // let the buffers go before the remaining calls
 	if err != nil {
 		log.Error("upload: post files", "error", err)
@@ -379,7 +379,7 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 
 	pinned := true
 	if err := h.Retry(ctx, "upload.pin", func() error {
-		return s.ChannelMessagePin(ch.ID, msg.ID, discordgo.WithContext(ctx))
+		return s.ChannelMessagePin(ch.ID, msg.ID, discord.WithContext(ctx))
 	}); err != nil {
 		pinned = false
 		log.Warn("upload: pin", "error", err)
@@ -401,7 +401,7 @@ func (h *Handler) onUploadSubmit(s *discordgo.Session, u *uploadSubmit) {
 // convertibleImage reports whether an attachment is a PNG, WebP or HEIC image
 // the upload converts to JPEG, judged by name or declared type. The converter
 // checks the content itself.
-func convertibleImage(a *discordgo.MessageAttachment) bool {
+func convertibleImage(a *discord.MessageAttachment) bool {
 	switch strings.ToLower(path.Ext(a.Filename)) {
 	case ".png", ".webp", ".heic", ".heif":
 		return true
@@ -414,19 +414,19 @@ func convertibleImage(a *discordgo.MessageAttachment) bool {
 }
 
 // timedOut reports whether a member is currently timed out.
-func timedOut(m *discordgo.Member) bool {
+func timedOut(m *discord.Member) bool {
 	return m.CommunicationDisabledUntil != nil && m.CommunicationDisabledUntil.After(time.Now())
 }
 
 // uploadLimit is the most one upload may carry in a guild: Discord's own
 // attachment limit for its boost level, capped by the bot's memory budget.
-func (h *Handler) uploadLimit(s *discordgo.Session, guildID string) int64 {
+func (h *Handler) uploadLimit(s *discord.Session, guildID string) int64 {
 	limit := int64(10 << 20)
 	if g, err := s.State.Guild(guildID); err == nil {
 		switch g.PremiumTier {
-		case discordgo.PremiumTier2:
+		case discord.PremiumTier2:
 			limit = 50 << 20
-		case discordgo.PremiumTier3:
+		case discord.PremiumTier3:
 			limit = 100 << 20
 		}
 	}
@@ -473,14 +473,14 @@ func escapeMarkdown(s string) string {
 
 // mayUpload reports whether a member may share material: registration done,
 // or a moderator.
-func mayUpload(m *discordgo.Member) bool {
+func mayUpload(m *discord.Member) bool {
 	return bot.HasAnyRole(m, bot.VerifiedRoleIDs) || bot.HasAnyRole(m, []string{bot.StaffRoleID, bot.ModRoleID})
 }
 
 // screenTitle checks an upload's title the way the message handler checks a
 // message. It returns what to tell the member when the title may not be
 // posted, or "" when it may.
-func (h *Handler) screenTitle(s *discordgo.Session, u *uploadSubmit, title string) string {
+func (h *Handler) screenTitle(s *discord.Session, u *uploadSubmit, title string) string {
 	userID := u.Member.User.ID
 	// The phishing list and the invite cache are the moderation service's.
 	ctx, cancel := h.CtxTimeout(rpcTimeout)

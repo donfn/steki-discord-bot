@@ -2,6 +2,7 @@ package materials
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -14,18 +15,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
-	"github.com/minio/minio-go/v7"
+	"steki-bot/internal/s3"
 )
 
-// An object in the bucket is a header followed by a zstd stream. The header
-// lets a read tell compressed objects from older plain ones (only PDFs and
-// JPEGs were ever stored, so the magic cannot occur at the start of one), and
-// gives the size and checksum the blastdoor service's output is held to.
+// An object in the bucket is a header followed by a compressed stream. New
+// objects use gzip (STKG\x01); older objects use zstd (STKZ\x01) and are
+// decompressed through blastdoor. The header lets a read tell compressed
+// objects from older plain ones (only PDFs and JPEGs were ever stored, so the
+// magic cannot occur at the start of one), and gives the size and checksum
+// that decompression is held to.
 const (
-	objectMagic   = "STKZ\x01"
-	headerSize    = len(objectMagic) + 8 + sha256.Size
-	maxZstdWindow = 1 << 28
+	gzipMagic  = "STKG\x01"
+	zstdMagic  = "STKZ\x01"
+	headerSize = len(gzipMagic) + 8 + sha256.Size
 
 	// wakeAttempts covers the service waking from sleep or restarting after a
 	// crash. Its first request after sleeping may get a 502.
@@ -33,24 +35,45 @@ const (
 	wakeBackoff  = 2 * time.Second
 )
 
+type objectFormat uint8
+
+const (
+	formatPlain objectFormat = iota
+	formatGzip
+	formatZstd
+)
+
 type objectHeader struct {
-	size int64
-	sum  [sha256.Size]byte
+	format objectFormat
+	size   int64
+	sum    [sha256.Size]byte
 }
 
 func (h objectHeader) bytes() []byte {
-	b := append(make([]byte, 0, headerSize), objectMagic...)
+	magic := gzipMagic
+	if h.format == formatZstd {
+		magic = zstdMagic
+	}
+	b := append(make([]byte, 0, headerSize), magic...)
 	b = binary.BigEndian.AppendUint64(b, uint64(h.size))
 	return append(b, h.sum[:]...)
 }
 
 func parseHeader(b []byte) (objectHeader, bool) {
 	var h objectHeader
-	if len(b) < headerSize || !bytes.HasPrefix(b, []byte(objectMagic)) {
+	if len(b) < headerSize {
 		return h, false
 	}
-	h.size = int64(binary.BigEndian.Uint64(b[len(objectMagic):]))
-	copy(h.sum[:], b[len(objectMagic)+8:])
+	switch {
+	case bytes.HasPrefix(b, []byte(gzipMagic)):
+		h.format = formatGzip
+	case bytes.HasPrefix(b, []byte(zstdMagic)):
+		h.format = formatZstd
+	default:
+		return h, false
+	}
+	h.size = int64(binary.BigEndian.Uint64(b[len(gzipMagic):]))
+	copy(h.sum[:], b[len(gzipMagic)+8:])
 	return h, h.size >= 0
 }
 
@@ -107,97 +130,70 @@ func (c *Converter) post(ctx context.Context, path string, body io.Reader) (io.R
 	return resp.Body, nil
 }
 
-// spool holds a file on disk while it is worked on. The bot's memory limit is
-// far smaller than the largest upload.
-func spool(r io.Reader) (*os.File, int64, [sha256.Size]byte, error) {
-	var sum [sha256.Size]byte
-	f, err := os.CreateTemp("", "steki-object-")
-	if err != nil {
-		return nil, 0, sum, err
-	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), r)
-	if err != nil {
-		discard(f)
-		return nil, 0, sum, err
-	}
-	h.Sum(sum[:0])
-	return f, n, sum, nil
-}
-
 func discard(f *os.File) {
 	f.Close()
 	os.Remove(f.Name())
 }
 
-// compress returns the compressed form of the size bytes in plain. The result
-// is checked here, not by the service: it is decompressed in this process by a
-// memory-safe decoder and must match the original exactly, because the caller
-// may be about to replace the only copy of the file with it.
-func (c *Converter) compress(ctx context.Context, plain *os.File, hdr objectHeader) (*os.File, int64, error) {
-	var last error
-	for attempt := range convertAttempts {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, 0, ctx.Err()
-			case <-time.After(convertBackoff):
-			}
-		}
-		if err := c.ready(ctx); err != nil {
-			return nil, 0, err
-		}
-		if _, err := plain.Seek(0, io.SeekStart); err != nil {
-			return nil, 0, err
-		}
-		out, n, err := c.compressOnce(ctx, plain, hdr)
-		if err == nil {
-			return out, n, nil
-		}
-		last = err
-	}
-	return nil, 0, last
-}
-
-func (c *Converter) compressOnce(ctx context.Context, plain *os.File, hdr objectHeader) (*os.File, int64, error) {
-	body, err := c.post(ctx, fmt.Sprintf("/compress?size=%d", hdr.size), io.NopCloser(plain))
+// compressGzip compresses r into a temporary file on disk, verifies the
+// compressed stream decodes back to the exact input size and SHA-256 checksum,
+// and returns the rewound file, its compressed size, and the STKG\x01 header.
+func compressGzip(r io.Reader, wantSize int64) (*os.File, int64, objectHeader, error) {
+	out, err := os.CreateTemp("", "steki-gzip-")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, objectHeader{}, fmt.Errorf("compress: %w", err)
 	}
-	defer body.Close()
-	out, err := os.CreateTemp("", "steki-zstd-")
+	h := sha256.New()
+	gz := gzip.NewWriter(out)
+	n, err := io.Copy(io.MultiWriter(gz, h), r)
 	if err != nil {
-		return nil, 0, err
+		_ = gz.Close()
+		discard(out)
+		return nil, 0, objectHeader{}, fmt.Errorf("read: %w", err)
 	}
-	// A reply much larger than the file is not a compression of it.
-	n, err := io.Copy(out, io.LimitReader(body, hdr.size+hdr.size/8+1<<16))
-	if err == nil {
-		err = verifyZstd(out, hdr)
+	if wantSize >= 0 && n != wantSize {
+		_ = gz.Close()
+		discard(out)
+		return nil, 0, objectHeader{}, fmt.Errorf("read: got %d of %d bytes", n, wantSize)
 	}
+	if err := gz.Close(); err != nil {
+		discard(out)
+		return nil, 0, objectHeader{}, fmt.Errorf("compress: %w", err)
+	}
+	info, err := out.Stat()
 	if err != nil {
 		discard(out)
-		return nil, 0, err
+		return nil, 0, objectHeader{}, fmt.Errorf("compress: %w", err)
 	}
-	return out, n, nil
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	hdr := objectHeader{format: formatGzip, size: n, sum: sum}
+	if err := verifyGzip(out, hdr); err != nil {
+		discard(out)
+		return nil, 0, objectHeader{}, fmt.Errorf("compress: %w", err)
+	}
+	return out, info.Size(), hdr, nil
 }
 
-func verifyZstd(f *os.File, hdr objectHeader) error {
+func verifyGzip(f *os.File, hdr objectHeader) error {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	dec, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true),
-		zstd.WithDecoderMaxWindow(maxZstdWindow))
+	gr, err := gzip.NewReader(f)
 	if err != nil {
-		return err
+		return fmt.Errorf("materials: compressed data does not decode: %w", err)
 	}
-	defer dec.Close()
+	defer gr.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(dec, hdr.size+1))
+	n, err := io.Copy(h, io.LimitReader(gr, hdr.size+1))
 	if err != nil {
-		return fmt.Errorf("materials: compressed reply does not decode: %w", err)
+		return fmt.Errorf("materials: compressed data does not decode: %w", err)
+	}
+	if err := gr.Close(); err != nil {
+		return fmt.Errorf("materials: compressed data does not decode: %w", err)
 	}
 	if n != hdr.size || !bytes.Equal(h.Sum(nil), hdr.sum[:]) {
-		return errors.New("materials: compressed reply does not match the file")
+		return errors.New("materials: compressed data does not match the file")
 	}
 	_, err = f.Seek(0, io.SeekStart)
 	return err
@@ -205,40 +201,23 @@ func verifyZstd(f *os.File, hdr objectHeader) error {
 
 // Store compresses size bytes from r into the object at key.
 func (b *Bucket) Store(ctx context.Context, key string, r io.Reader, size int64, contentType string) error {
-	plain, n, sum, err := spool(r)
+	out, gn, hdr, err := compressGzip(r, size)
 	if err != nil {
-		return fmt.Errorf("read: %w", err)
-	}
-	defer discard(plain)
-	if size >= 0 && n != size {
-		return fmt.Errorf("read: got %d of %d bytes", n, size)
-	}
-	hdr := objectHeader{size: n, sum: sum}
-	out, zn, err := b.codec.compress(ctx, plain, hdr)
-	if err != nil {
-		return fmt.Errorf("compress: %w", err)
+		return err
 	}
 	defer discard(out)
 	b.writes.Lock()
 	defer b.writes.Unlock()
-	return b.put(ctx, MaterialPrefix+key, io.MultiReader(bytes.NewReader(hdr.bytes()), out), int64(headerSize)+zn, contentType)
+	return b.put(ctx, MaterialPrefix+key, io.MultiReader(bytes.NewReader(hdr.bytes()), out), int64(headerSize)+gn, contentType)
 }
 
 // Fetch writes the object at key to w as stored, and reports whether it exists.
 // It and PutFile are for the members' notes, which live outside MaterialPrefix.
 func (b *Bucket) Fetch(ctx context.Context, key string, w io.Writer) (bool, error) {
-	obj, err := b.client.GetObject(ctx, b.name, key, minio.GetObjectOptions{})
-	if err != nil {
-		return false, err
-	}
-	defer obj.Close()
-	if _, err := obj.Stat(); err != nil {
-		if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+	if _, err := b.client.Get(ctx, key, w); err != nil {
+		if errors.Is(err, s3.ErrNotFound) {
 			return false, nil
 		}
-		return false, err
-	}
-	if _, err := io.Copy(w, obj); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -264,15 +243,8 @@ func (b *Bucket) PutFile(ctx context.Context, key, path, contentType string) err
 // size. The caller closes it. Plain objects from before compression are read
 // as they are.
 func (b *Bucket) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	obj, err := b.client.GetObject(ctx, b.name, MaterialPrefix+key, minio.GetObjectOptions{})
+	obj, _, size, err := b.client.Open(ctx, MaterialPrefix+key)
 	if err != nil {
-		return nil, 0, err
-	}
-	// GetObject is lazy; Stat makes the request, so a missing object fails
-	// here rather than on the first read.
-	info, err := obj.Stat()
-	if err != nil {
-		_ = obj.Close()
 		return nil, 0, err
 	}
 	head := make([]byte, headerSize)
@@ -284,14 +256,38 @@ func (b *Bucket) Open(ctx context.Context, key string) (io.ReadCloser, int64, er
 	head = head[:n]
 	hdr, packed := parseHeader(head)
 	if !packed {
-		return &plainObject{Reader: io.MultiReader(bytes.NewReader(head), obj), obj: obj}, info.Size, nil
+		return &plainObject{Reader: io.MultiReader(bytes.NewReader(head), obj), obj: obj}, size, nil
 	}
-	r, err := b.codec.decompress(ctx, obj, hdr)
+	var r io.ReadCloser
+	switch hdr.format {
+	case formatGzip:
+		r, err = decompressGzip(obj, hdr)
+	case formatZstd:
+		r, err = b.codec.decompress(ctx, obj, hdr)
+	default:
+		_ = obj.Close()
+		return nil, 0, fmt.Errorf("materials: unsupported object format %d", hdr.format)
+	}
 	if err != nil {
 		_ = obj.Close()
 		return nil, 0, err
 	}
 	return r, hdr.size, nil
+}
+
+func decompressGzip(src io.ReadCloser, hdr objectHeader) (io.ReadCloser, error) {
+	gr, err := gzip.NewReader(src)
+	if err != nil {
+		return nil, fmt.Errorf("materials: gzip header: %w", err)
+	}
+	return &checkedReader{
+		src:     gr,
+		left:    hdr.size,
+		want:    hdr.sum,
+		h:       sha256.New(),
+		closers: []io.Closer{gr, src},
+		cancel:  func() {},
+	}, nil
 }
 
 type plainObject struct {

@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 	"steki-bot/internal/bot"
@@ -24,9 +24,9 @@ import (
 )
 
 // Intents are the gateway events this service reads.
-const Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers |
-	discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent |
-	discordgo.IntentsGuildMessageReactions
+const Intents = discord.IntentsGuilds | discord.IntentsGuildMembers |
+	discord.IntentsGuildMessages | discord.IntentsMessageContent |
+	discord.IntentsGuildMessageReactions
 
 // Handler carries the service's dependencies.
 type Handler struct {
@@ -58,10 +58,10 @@ func NewHandler(cfg *config.Registration, st *store.Registry, an *analytics.Clie
 }
 
 // Register subscribes the handler to the gateway events it serves.
-func (h *Handler) Register(s *discordgo.Session) {
+func (h *Handler) Register(s *discord.Session) {
 	h.Core.Register(s)
 	h.SkipMemberCache(s)
-	h.OnHome = func(s *discordgo.Session) { h.startMaintenance(s) }
+	h.OnHome = func(s *discord.Session) { h.startMaintenance(s) }
 	s.AddHandler(bot.Guard(h.Core, "message_create", h.onMessage))
 	s.AddHandler(bot.Guard(h.Core, "member_add", h.onMemberAdd))
 	s.AddHandler(bot.Guard(h.Core, "member_remove", h.onMemberRemove))
@@ -71,7 +71,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 
 // onMessage drives the flow in register channels, for the ones opened before
 // they became read-only. Screening messages is the moderation service's.
-func (h *Handler) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
+func (h *Handler) onMessage(s *discord.Session, m *discord.MessageCreate) {
 	if m.Author == nil || m.Author.Bot || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -85,8 +85,8 @@ func (h *Handler) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 }
 
 // commandFunc handles one subcommand. The reply has already been deferred.
-type commandFunc func(h *Handler, s *discordgo.Session, i *discordgo.InteractionCreate,
-	sub *discordgo.ApplicationCommandInteractionDataOption)
+type commandFunc func(h *Handler, s *discord.Session, i *discord.InteractionCreate,
+	sub *discord.ApplicationCommandInteractionDataOption)
 
 // commandRoutes maps "command subcommand" to its handler.
 var commandRoutes = map[string]commandFunc{
@@ -119,19 +119,19 @@ func routeKeys[V any](m map[string]V) []string {
 // onInteractionCreate takes the commands, buttons and forms that are this
 // service's. Every service sees every interaction, and answering one that belongs
 // to another would make that service's answer fail.
-func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onInteractionCreate(s *discord.Session, i *discord.InteractionCreate) {
 	switch i.Type {
-	case discordgo.InteractionMessageComponent:
+	case discord.InteractionMessageComponent:
 		if strings.HasPrefix(i.MessageComponentData().CustomID, "reg:") {
 			h.Track("discord_interaction", bot.InteractionProps(i))
 			h.onComponent(s, i)
 		}
-	case discordgo.InteractionModalSubmit:
-		if d, ok := i.Data.(discordgo.ModalSubmitInteractionData); ok && strings.HasPrefix(d.CustomID, "reg:") {
+	case discord.InteractionModalSubmit:
+		if d, ok := i.Data.(discord.ModalSubmitInteractionData); ok && strings.HasPrefix(d.CustomID, "reg:") {
 			h.Track("discord_interaction", bot.InteractionProps(i))
 			h.onEmailSubmit(s, i)
 		}
-	case discordgo.InteractionApplicationCommand:
+	case discord.InteractionApplicationCommand:
 		sub, path, ok := h.BeginCommand(s, i, func(p string) bool { _, ok := commandRoutes[p]; return ok })
 		if ok {
 			commandRoutes[path](h, s, i, sub)
@@ -140,7 +140,7 @@ func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.Interac
 }
 
 // API is the service's internal API.
-func (h *Handler) API(srv *rpc.Server, s *discordgo.Session) {
+func (h *Handler) API(srv *rpc.Server, s *discord.Session) {
 	consent := linkConsenter{h: h, s: s}
 	rpc.Handle(srv, rpc.PathLinkPending, func(ctx context.Context, in rpc.ClaimsRequest) (rpc.ConsentAnswer, error) {
 		c, err := consent.Pending(ctx, &in.Claims)
@@ -170,7 +170,7 @@ func (h *Handler) API(srv *rpc.Server, s *discordgo.Session) {
 }
 
 // stats is this service's part of /bot stats.
-func (h *Handler) stats(ctx context.Context, s *discordgo.Session) string {
+func (h *Handler) stats(ctx context.Context, s *discord.Session) string {
 	var b strings.Builder
 	if err := h.st.Ping(ctx); err != nil {
 		fmt.Fprintf(&b, "• 🔴 Βάση εγγραφών: %v\n", err)

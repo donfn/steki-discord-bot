@@ -4,18 +4,19 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/maphash"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
-
-	"golang.org/x/net/idna"
+	"unicode/utf8"
 )
 
 // phishFeeds are public, community-maintained lists of Discord phishing and
@@ -204,11 +205,149 @@ func linkHost(link string) string {
 	if end >= 0 {
 		rest = rest[:end]
 	}
-	host, err := idna.Punycode.ToASCII(strings.ToLower(strings.Trim(rest, ".")))
+	host, err := punycodeToASCII(strings.ToLower(strings.Trim(rest, ".")))
 	if err != nil {
 		return ""
 	}
 	return host
+}
+
+// punycodeToASCII converts an internationalised domain name to its ASCII
+// punycode form (RFC 3492), encoding any label containing non-ASCII runes with
+// the "xn--" ACE prefix.
+func punycodeToASCII(host string) (string, error) {
+	if isASCII(host) {
+		return host, nil
+	}
+	labels := strings.Split(host, ".")
+	for i, label := range labels {
+		if isASCII(label) {
+			continue
+		}
+		enc, err := punycodeEncodeLabel(label)
+		if err != nil {
+			return "", err
+		}
+		labels[i] = "xn--" + enc
+	}
+	return strings.Join(labels, "."), nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// punycodeEncodeLabel encodes a single Unicode label using RFC 3492 Bootstring.
+func punycodeEncodeLabel(label string) (string, error) {
+	const (
+		base        int32 = 36
+		tmin        int32 = 1
+		tmax        int32 = 26
+		skew        int32 = 38
+		damp        int32 = 700
+		initialBias int32 = 72
+		initialN    int32 = 128
+	)
+	if !utf8.ValidString(label) {
+		return "", errors.New("punycode: invalid utf-8")
+	}
+
+	runes := []rune(label)
+	out := make([]byte, 0, len(label)*2)
+	var b int32
+	for _, r := range runes {
+		if r < initialN {
+			out = append(out, byte(r))
+			b++
+		}
+	}
+	h := b
+	if b > 0 {
+		out = append(out, '-')
+	}
+
+	n := initialN
+	var delta int32
+	bias := initialBias
+
+	for h < int32(len(runes)) {
+		m := int32(math.MaxInt32)
+		for _, r := range runes {
+			if r >= n && r < m {
+				m = r
+			}
+		}
+		if m-n > (math.MaxInt32-delta)/(h+1) {
+			return "", errors.New("punycode: overflow")
+		}
+		delta += (m - n) * (h + 1)
+		n = m
+
+		for _, r := range runes {
+			if r < n {
+				delta++
+				if delta == 0 {
+					return "", errors.New("punycode: overflow")
+				}
+			} else if r == n {
+				q := delta
+				for k := base; ; k += base {
+					t := k - bias
+					if t < tmin {
+						t = tmin
+					} else if t > tmax {
+						t = tmax
+					}
+					if q < t {
+						break
+					}
+					out = append(out, punycodeDigit(t+(q-t)%(base-t)))
+					q = (q - t) / (base - t)
+				}
+				out = append(out, punycodeDigit(q))
+				bias = punycodeAdapt(delta, h+1, h == b)
+				delta = 0
+				h++
+			}
+		}
+		delta++
+		n++
+	}
+	return string(out), nil
+}
+
+func punycodeAdapt(delta, numPoints int32, firstTime bool) int32 {
+	const (
+		base int32 = 36
+		tmin int32 = 1
+		tmax int32 = 26
+		skew int32 = 38
+		damp int32 = 700
+	)
+	if firstTime {
+		delta /= damp
+	} else {
+		delta /= 2
+	}
+	delta += delta / numPoints
+	var k int32
+	for delta > ((base-tmin)*tmax)/2 {
+		delta /= base - tmin
+		k += base
+	}
+	return k + (base-tmin+1)*delta/(delta+skew)
+}
+
+func punycodeDigit(d int32) byte {
+	if d < 26 {
+		return byte('a' + d)
+	}
+	return byte('0' + d - 26)
 }
 
 func parseLines(r io.Reader, emit func(string)) error {

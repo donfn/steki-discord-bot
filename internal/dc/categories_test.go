@@ -3,7 +3,7 @@ package dc
 import (
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestOverflowIndex(t *testing.T) {
@@ -27,10 +27,10 @@ func TestOverflowIndex(t *testing.T) {
 }
 
 func TestChildCountsAndOrdering(t *testing.T) {
-	channels := []*discordgo.Channel{
-		{ID: "base", Type: discordgo.ChannelTypeGuildCategory},
-		{ID: "of3", Name: "register-overflow-3", Type: discordgo.ChannelTypeGuildCategory},
-		{ID: "of2", Name: "register-overflow-2", Type: discordgo.ChannelTypeGuildCategory},
+	channels := []*discord.Channel{
+		{ID: "base", Type: discord.ChannelTypeGuildCategory},
+		{ID: "of3", Name: "register-overflow-3", Type: discord.ChannelTypeGuildCategory},
+		{ID: "of2", Name: "register-overflow-2", Type: discord.ChannelTypeGuildCategory},
 		{ID: "c1", ParentID: "base"},
 		{ID: "c2", ParentID: "base"},
 		{ID: "c3", ParentID: "of2"},
@@ -55,19 +55,19 @@ func TestChildCountsAndOrdering(t *testing.T) {
 func TestNextOverflowIndex(t *testing.T) {
 	cases := []struct {
 		name     string
-		channels []*discordgo.Channel
+		channels []*discord.Channel
 		want     int
 	}{
 		{"none yet", nil, 2},
-		{"after 2", []*discordgo.Channel{
-			{Name: "register-overflow-2", Type: discordgo.ChannelTypeGuildCategory},
+		{"after 2", []*discord.Channel{
+			{Name: "register-overflow-2", Type: discord.ChannelTypeGuildCategory},
 		}, 3},
-		{"gap is not reused", []*discordgo.Channel{
-			{Name: "register-overflow-4", Type: discordgo.ChannelTypeGuildCategory},
-			{Name: "register-overflow-2", Type: discordgo.ChannelTypeGuildCategory},
+		{"gap is not reused", []*discord.Channel{
+			{Name: "register-overflow-4", Type: discord.ChannelTypeGuildCategory},
+			{Name: "register-overflow-2", Type: discord.ChannelTypeGuildCategory},
 		}, 5},
-		{"text channel with the name is ignored", []*discordgo.Channel{
-			{Name: "register-overflow-9", Type: discordgo.ChannelTypeGuildText},
+		{"text channel with the name is ignored", []*discord.Channel{
+			{Name: "register-overflow-9", Type: discord.ChannelTypeGuildText},
 		}, 2},
 	}
 	for _, c := range cases {

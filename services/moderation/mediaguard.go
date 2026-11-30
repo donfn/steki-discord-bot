@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -29,13 +29,13 @@ const (
 )
 
 // flaggedPost reports whether a message carries an attachment or a link.
-func flaggedPost(m *discordgo.Message) bool {
+func flaggedPost(m *discord.Message) bool {
 	return len(moderation.Attachments(m)) > 0 || moderation.ContainsURL(moderation.Text(m))
 }
 
 // screenMedia counts a flagged post and restricts the member on the second
 // one within the window. It reports whether the member was restricted.
-func (h *Handler) screenMedia(s *discordgo.Session, m *discordgo.MessageCreate) bool {
+func (h *Handler) screenMedia(s *discord.Session, m *discord.MessageCreate) bool {
 	if !flaggedPost(m.Message) || h.isModerator(s, m.Author.ID, m.GuildID, m.ChannelID) {
 		return false
 	}
@@ -62,7 +62,7 @@ func (h *Handler) screenMedia(s *discordgo.Session, m *discordgo.MessageCreate) 
 
 // isModerator exempts members who can moderate the channel anyway; Discord
 // would refuse to time out an administrator in any case.
-func (h *Handler) isModerator(s *discordgo.Session, userID, guildID, channelID string) bool {
+func (h *Handler) isModerator(s *discord.Session, userID, guildID, channelID string) bool {
 	perms, err := s.State.UserChannelPermissions(userID, channelID)
 	if err != nil {
 		// The state keeps no member list. Fetch this member once and keep them
@@ -81,7 +81,7 @@ func (h *Handler) isModerator(s *discordgo.Session, userID, guildID, channelID s
 			return false
 		}
 	}
-	return perms&(discordgo.PermissionAdministrator|discordgo.PermissionManageMessages) != 0
+	return perms&(discord.PermissionAdministrator|discord.PermissionManageMessages) != 0
 }
 
 // restrictionSubject opens the mod log line for a restriction: who, and why.
@@ -111,7 +111,7 @@ type restrictResult struct {
 // restrict times the member out and DMs them the verification button. The
 // caller has already recorded tokenID as the member's outstanding link.
 // actorID is the moderator for a manual restriction, otherwise empty.
-func (h *Handler) restrict(s *discordgo.Session, userID, guildID, channelID, reason, tokenID, actorID string) (restrictResult, error) {
+func (h *Handler) restrict(s *discord.Session, userID, guildID, channelID, reason, tokenID, actorID string) (restrictResult, error) {
 	until := time.Now().Add(guardTimeout)
 	subject := restrictionSubject(userID, channelID, reason, actorID)
 
@@ -119,7 +119,7 @@ func (h *Handler) restrict(s *discordgo.Session, userID, guildID, channelID, rea
 	defer cancel()
 
 	err := h.Retry(ctx, "member.timeout", func() error {
-		return s.GuildMemberTimeout(guildID, userID, &until, discordgo.WithContext(ctx))
+		return s.GuildMemberTimeout(guildID, userID, &until, discord.WithContext(ctx))
 	})
 	if err != nil {
 		h.Log.Warn("media guard: timeout failed", "user_id", userID, "error", err)
@@ -157,7 +157,7 @@ func (h *Handler) restrict(s *discordgo.Session, userID, guildID, channelID, rea
 
 // guardMessage is the DM explaining the timeout. With disabled set it is the
 // same message after the member has verified, its button greyed out.
-func guardMessage(reason, link string, disabled bool) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
+func guardMessage(reason, link string, disabled bool) (*discord.MessageEmbed, []discord.MessageComponent) {
 	what := "Ο λογαριασμός σου έστειλε **δύο μηνύματα με συνημμένα ή συνδέσμους μέσα σε μία ώρα**, " +
 		"οπότε μπήκε αυτόματα σε timeout για 24 ώρες."
 	switch reason {
@@ -171,7 +171,7 @@ func guardMessage(reason, link string, disabled bool) (*discordgo.MessageEmbed, 
 		what = "**Η Ομάδα Διαχείρισης έβαλε τον λογαριασμό σου σε timeout για 24 ώρες**, επειδή " +
 			"η δραστηριότητά του μοιάζει με λογαριασμό που έχει παραβιαστεί."
 	}
-	embed := &discordgo.MessageEmbed{
+	embed := &discord.MessageEmbed{
 		Title: "Προσωρινός περιορισμός στο στέκι",
 		Color: guardColor,
 		Description: what + "\n\n" +
@@ -182,13 +182,13 @@ func guardMessage(reason, link string, disabled bool) (*discordgo.MessageEmbed, 
 	}
 	if disabled {
 		embed.Color = 0x2B2D31
-		embed.Footer = &discordgo.MessageEmbedFooter{Text: "✓ Ο περιορισμός αφαιρέθηκε. Ευχαριστούμε!"}
+		embed.Footer = &discord.MessageEmbedFooter{Text: "✓ Ο περιορισμός αφαιρέθηκε. Ευχαριστούμε!"}
 	}
-	components := []discordgo.MessageComponent{
-		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{
+	components := []discord.MessageComponent{
+		discord.ActionsRow{Components: []discord.MessageComponent{
+			discord.Button{
 				Label:    guardButtonLabel,
-				Style:    discordgo.LinkButton,
+				Style:    discord.LinkButton,
 				URL:      link,
 				Disabled: disabled,
 			},
@@ -197,14 +197,14 @@ func guardMessage(reason, link string, disabled bool) (*discordgo.MessageEmbed, 
 	return embed, components
 }
 
-func (h *Handler) sendGuardDM(s *discordgo.Session, userID, reason, link string) (store.GuardDM, error) {
+func (h *Handler) sendGuardDM(s *discord.Session, userID, reason, link string) (store.GuardDM, error) {
 	ch, err := s.UserChannelCreate(userID)
 	if err != nil {
 		return store.GuardDM{}, err
 	}
 	embed, components := guardMessage(reason, link, false)
-	msg, err := s.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{
-		Embeds:          []*discordgo.MessageEmbed{embed},
+	msg, err := s.ChannelMessageSendComplex(ch.ID, &discord.MessageSend{
+		Embeds:          []*discord.MessageEmbed{embed},
 		Components:      components,
 		AllowedMentions: moderation.SafeMentions,
 	})
@@ -216,7 +216,7 @@ func (h *Handler) sendGuardDM(s *discordgo.Session, userID, reason, link string)
 
 type guardLifter struct {
 	h *Handler
-	s *discordgo.Session
+	s *discord.Session
 }
 
 func (g guardLifter) TokenActive(ctx context.Context, c *tokens.Claims) (bool, error) {
@@ -244,7 +244,7 @@ func (g guardLifter) Lift(ctx context.Context, c *tokens.Claims) error {
 	// one, shorter or longer, was set by a moderator (or a newer restriction)
 	// and stays. Without the member's current state there is no telling, so
 	// the lift waits for a retry rather than guess.
-	m, err := s.GuildMember(c.GuildID, userID, discordgo.WithContext(ctx))
+	m, err := s.GuildMember(c.GuildID, userID, discord.WithContext(ctx))
 	switch {
 	case dc.IsMissingResource(err):
 		m = nil // left the server: there is no timeout to lift
@@ -253,7 +253,7 @@ func (g guardLifter) Lift(ctx context.Context, c *tokens.Claims) error {
 	}
 	if m != nil && ownTimeout(m.CommunicationDisabledUntil, c, time.Now()) {
 		err = h.Retry(ctx, "member.timeout.clear", func() error {
-			return s.GuildMemberTimeout(c.GuildID, userID, nil, discordgo.WithContext(ctx))
+			return s.GuildMemberTimeout(c.GuildID, userID, nil, discord.WithContext(ctx))
 		})
 		if err != nil && !dc.IsMissingResource(err) {
 			return fmt.Errorf("clear timeout: %w", err)
@@ -272,13 +272,13 @@ func (g guardLifter) Lift(ctx context.Context, c *tokens.Claims) error {
 
 	if dm.ChannelID != "" && dm.MessageID != "" {
 		embed, components := guardMessage(c.Reason, h.cfg.PublicURL+"/verify", true)
-		embeds := []*discordgo.MessageEmbed{embed}
-		if _, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+		embeds := []*discord.MessageEmbed{embed}
+		if _, err := s.ChannelMessageEditComplex(&discord.MessageEdit{
 			Channel:    dm.ChannelID,
 			ID:         dm.MessageID,
 			Embeds:     &embeds,
 			Components: &components,
-		}, discordgo.WithContext(ctx)); err != nil {
+		}, discord.WithContext(ctx)); err != nil {
 			h.Log.Warn("media guard: disable button", "user_id", userID, "error", err)
 		}
 	}

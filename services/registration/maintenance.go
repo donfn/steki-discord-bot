@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -22,12 +22,12 @@ import (
 // Nothing here repairs drift between Discord and the database. That is
 // reconcile, which only runs when a moderator asks (/reg reconcile), as do the
 // other catch-up passes (/materials stickies, /materials cards, /mcp refresh).
-func (h *Handler) startMaintenance(s *discordgo.Session) {
+func (h *Handler) startMaintenance(s *discord.Session) {
 	h.GoLoop("reaper", sweepEvery, func() { h.reapAbandoned(s) })
 }
 
 // reapAbandoned nudges and then removes members who stopped responding.
-func (h *Handler) reapAbandoned(s *discordgo.Session) {
+func (h *Handler) reapAbandoned(s *discord.Session) {
 	ctx, cancel := h.CtxTimeout(bot.ReapTimeout)
 	defer cancel()
 
@@ -37,7 +37,7 @@ func (h *Handler) reapAbandoned(s *discordgo.Session) {
 	h.reapNudges(ctx, s)
 }
 
-func (h *Handler) reapNudges(ctx context.Context, s *discordgo.Session) {
+func (h *Handler) reapNudges(ctx context.Context, s *discord.Session) {
 	regs, err := h.st.ListNudgeCandidates(ctx, nudgeAfter, maxReapPerTick)
 	if err != nil {
 		h.Log.Error("list nudge candidates failed", "error", err)
@@ -63,7 +63,7 @@ func (h *Handler) reapNudges(ctx context.Context, s *discordgo.Session) {
 	}
 }
 
-func (h *Handler) reapKicks(ctx context.Context, s *discordgo.Session) {
+func (h *Handler) reapKicks(ctx context.Context, s *discord.Session) {
 	guildID := h.GuildID()
 	if guildID == "" {
 		return
@@ -81,7 +81,7 @@ func (h *Handler) reapKicks(ctx context.Context, s *discordgo.Session) {
 
 // kickAbandoned removes one member whose registration went cold, after
 // checking every guard that could make a kick wrong.
-func (h *Handler) kickAbandoned(ctx context.Context, s *discordgo.Session, guildID string, listed *store.Registration) {
+func (h *Handler) kickAbandoned(ctx context.Context, s *discord.Session, guildID string, listed *store.Registration) {
 	defer h.LockUser(listed.UserID)()
 
 	// The row was listed before the lock was taken: the member may have
@@ -131,7 +131,7 @@ func (h *Handler) kickAbandoned(ctx context.Context, s *discordgo.Session, guild
 	}
 
 	err = h.Retry(ctx, "member.kick", func() error {
-		return s.GuildMemberDeleteWithReason(guildID, reg.UserID, msgKickReason, discordgo.WithContext(ctx))
+		return s.GuildMemberDeleteWithReason(guildID, reg.UserID, msgKickReason, discord.WithContext(ctx))
 	})
 	if err != nil && !dc.IsMissingResource(err) {
 		h.Log.Error("kick failed", "user_id", reg.UserID, "error", err)
@@ -165,7 +165,7 @@ func (h *Handler) kickAbandoned(ctx context.Context, s *discordgo.Session, guild
 // claimed leaves behind. Such a member is re-granted the role, never kicked.
 // It reports whether it took the member over; an error means the verified
 // status is unknown and the caller must not kick either.
-func (h *Handler) restoreVerifiedRole(ctx context.Context, s *discordgo.Session,
+func (h *Handler) restoreVerifiedRole(ctx context.Context, s *discord.Session,
 	guildID string, reg *store.Registration) (bool, error) {
 
 	rec, err := h.st.GetMember(ctx, reg.UserID)
@@ -205,7 +205,7 @@ func (h *Handler) restoreVerifiedRole(ctx context.Context, s *discordgo.Session,
 
 // closeAndCleanup closes a registration row and removes its channel. The
 // caller must hold the member's lock.
-func (h *Handler) closeAndCleanup(ctx context.Context, s *discordgo.Session,
+func (h *Handler) closeAndCleanup(ctx context.Context, s *discord.Session,
 	reg *store.Registration, outcome string) {
 
 	h.revokeHelp(ctx, s, reg.UserID)
@@ -245,7 +245,7 @@ var (
 // for it with /reg reconcile. Passes never overlap: errJobRunning is returned
 // for one asked while another runs. On an error the report still counts what
 // was done before it.
-func (h *Handler) reconcile(s *discordgo.Session) (reconcileReport, error) {
+func (h *Handler) reconcile(s *discord.Session) (reconcileReport, error) {
 	guildID := h.GuildID()
 	if guildID == "" {
 		return reconcileReport{}, bot.ErrGuildUnknown
@@ -274,7 +274,7 @@ func (h *Handler) reconcile(s *discordgo.Session) (reconcileReport, error) {
 
 	p := &reconcilePass{
 		h: h, s: s, ctx: ctx, guildID: guildID, listedAt: listedAt,
-		members: make(map[string]*discordgo.Member, len(members)),
+		members: make(map[string]*discord.Member, len(members)),
 		openBy:  make(map[string]*store.Registration, len(open)),
 		budget:  maxOnboardPerSweep,
 	}
@@ -309,11 +309,11 @@ func (h *Handler) reconcile(s *discordgo.Session) (reconcileReport, error) {
 // pass found it, and how many more channels it may make.
 type reconcilePass struct {
 	h        *Handler
-	s        *discordgo.Session
+	s        *discord.Session
 	ctx      context.Context
 	guildID  string
 	listedAt time.Time
-	members  map[string]*discordgo.Member   // the guild's members, by ID
+	members  map[string]*discord.Member     // the guild's members, by ID
 	openBy   map[string]*store.Registration // open registrations, by member ID
 	budget   int
 	rep      reconcileReport
@@ -321,7 +321,7 @@ type reconcilePass struct {
 
 // makeChannel gives a member a register channel, or counts them as waiting when
 // the pass has made as many as it may. why is for the log.
-func (p *reconcilePass) makeChannel(user *discordgo.User, why string) {
+func (p *reconcilePass) makeChannel(user *discord.User, why string) {
 	if p.budget == 0 {
 		p.rep.Waiting++
 		return
@@ -377,7 +377,7 @@ func (p *reconcilePass) sweepChannels() error {
 	}
 	for _, ch := range channels {
 		userID, ok := bot.UserIDFromChannelName(ch.Name)
-		if !ok || ch.Type != discordgo.ChannelTypeGuildText || createdAfter(ch.ID, p.listedAt) {
+		if !ok || ch.Type != discord.ChannelTypeGuildText || createdAfter(ch.ID, p.listedAt) {
 			// A channel newer than the row snapshot belongs to a join this
 			// pass cannot see yet; it is not an orphan.
 			continue
@@ -477,7 +477,7 @@ const (
 // a rejoin left a second. Only the one their registration points at is kept;
 // adopting the other would move the registration back and forth between the
 // two on every pass, resetting the member's idle clock each time.
-func registerChannelFate(channelID string, reg *store.Registration, member *discordgo.Member,
+func registerChannelFate(channelID string, reg *store.Registration, member *discord.Member,
 	live map[string]bool) channelFate {
 
 	hasChannel := reg != nil && reg.ChannelID != nil
@@ -497,13 +497,13 @@ func registerChannelFate(channelID string, reg *store.Registration, member *disc
 // the timestamp embedded in its snowflake ID. Unparseable IDs count as new, so
 // the caller errs on the side of leaving them alone.
 func createdAfter(id string, t time.Time) bool {
-	at, err := discordgo.SnowflakeTimestamp(id)
+	at, err := discord.SnowflakeTimestamp(id)
 	return err != nil || at.After(t)
 }
 
 // closeLocked is closeAndCleanup for callers that do not hold the member's
 // lock yet.
-func (h *Handler) closeLocked(ctx context.Context, s *discordgo.Session, reg *store.Registration, outcome string) {
+func (h *Handler) closeLocked(ctx context.Context, s *discord.Session, reg *store.Registration, outcome string) {
 	defer h.LockUser(reg.UserID)()
 	h.closeAndCleanup(ctx, s, reg, outcome)
 }

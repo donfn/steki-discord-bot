@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestMaterialType(t *testing.T) {
@@ -22,7 +22,7 @@ func TestMaterialType(t *testing.T) {
 		"pdf lookalike": {"notes.pdf.exe", "", ""},
 	}
 	for name, c := range cases {
-		if got := materialType(&discordgo.MessageAttachment{Filename: c.name, ContentType: c.ctype}); got != c.want {
+		if got := materialType(&discord.MessageAttachment{Filename: c.name, ContentType: c.ctype}); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
@@ -49,18 +49,18 @@ func TestStickyCard(t *testing.T) {
 	if len(comps) != 1 {
 		t.Errorf("card has %d rows, want only the one with the buttons", len(comps))
 	}
-	row := comps[0].(discordgo.ActionsRow)
-	view, upload := row.Components[0].(discordgo.Button), row.Components[1].(discordgo.Button)
+	row := comps[0].(discord.ActionsRow)
+	view, upload := row.Components[0].(discord.Button), row.Components[1].(discord.Button)
 	if len(row.Components) != 2 || view.Label != "Προβολή υλικού μαθήματος (12)" ||
-		view.Style != discordgo.PrimaryButton || view.URL != "" || view.CustomID != viewButtonID ||
+		view.Style != discord.PrimaryButton || view.URL != "" || view.CustomID != viewButtonID ||
 		upload.Label != "Ανέβασμα υλικού" || upload.CustomID != uploadButtonID {
 		t.Errorf("sticky buttons: %+v", row.Components)
 	}
 }
 
 func TestHasSticky(t *testing.T) {
-	ch := func(name string) *discordgo.Channel {
-		return &discordgo.Channel{Name: name, Type: discordgo.ChannelTypeGuildText, ParentID: "938731151705649152"}
+	ch := func(name string) *discord.Channel {
+		return &discord.Channel{Name: name, Type: discord.ChannelTypeGuildText, ParentID: "938731151705649152"}
 	}
 	if !hasSticky(ch("αλγόριθμοι")) {
 		t.Error("course channel has no sticky")
@@ -68,7 +68,7 @@ func TestHasSticky(t *testing.T) {
 	if hasSticky(ch("στατιστικά-εξάμηνο-1")) || hasSticky(ch("Στατιστικά-εξάμηνο-2")) {
 		t.Error("statistics channel has a sticky")
 	}
-	if hasSticky(&discordgo.Channel{Name: "general", Type: discordgo.ChannelTypeGuildText, ParentID: "1"}) {
+	if hasSticky(&discord.Channel{Name: "general", Type: discord.ChannelTypeGuildText, ParentID: "1"}) {
 		t.Error("non-course channel has a sticky")
 	}
 }
@@ -76,20 +76,20 @@ func TestHasSticky(t *testing.T) {
 func TestConvertibleImage(t *testing.T) {
 	for name, want := range map[string]bool{"a.PNG": true, "a.webp": true, "IMG_1.HEIC": true, "a.heif": true,
 		"a.jpg": false, "a.gif": false, "a.pdf": false} {
-		if got := convertibleImage(&discordgo.MessageAttachment{Filename: name}); got != want {
+		if got := convertibleImage(&discord.MessageAttachment{Filename: name}); got != want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if !convertibleImage(&discordgo.MessageAttachment{Filename: "blob", ContentType: "image/webp"}) {
+	if !convertibleImage(&discord.MessageAttachment{Filename: "blob", ContentType: "image/webp"}) {
 		t.Error("declared type ignored")
 	}
 }
 
 func TestIsSilent(t *testing.T) {
-	if isSilent(&discordgo.Message{Flags: discordgo.MessageFlagsSuppressEmbeds}) {
+	if isSilent(&discord.Message{Flags: discord.MessageFlagsSuppressEmbeds}) {
 		t.Error("message without SUPPRESS_NOTIFICATIONS counted as silent")
 	}
-	if !isSilent(&discordgo.Message{Flags: discordgo.MessageFlagsSuppressNotifications}) {
+	if !isSilent(&discord.Message{Flags: discord.MessageFlagsSuppressNotifications}) {
 		t.Error("silent message not recognised")
 	}
 }
@@ -104,13 +104,13 @@ func TestNewerID(t *testing.T) {
 }
 
 func TestIsCourseChannel(t *testing.T) {
-	if !isCourseChannel(&discordgo.Channel{Type: discordgo.ChannelTypeGuildText, ParentID: "938731151705649152"}) {
+	if !isCourseChannel(&discord.Channel{Type: discord.ChannelTypeGuildText, ParentID: "938731151705649152"}) {
 		t.Error("course text channel not recognised")
 	}
-	if isCourseChannel(&discordgo.Channel{Type: discordgo.ChannelTypeGuildVoice, ParentID: "938731151705649152"}) {
+	if isCourseChannel(&discord.Channel{Type: discord.ChannelTypeGuildVoice, ParentID: "938731151705649152"}) {
 		t.Error("voice channel counted as a course channel")
 	}
-	if isCourseChannel(&discordgo.Channel{Type: discordgo.ChannelTypeGuildText, ParentID: "1"}) {
+	if isCourseChannel(&discord.Channel{Type: discord.ChannelTypeGuildText, ParentID: "1"}) {
 		t.Error("channel outside the course categories counted")
 	}
 }
@@ -132,7 +132,7 @@ func TestUploadSubmitDecoding(t *testing.T) {
 	if title != "Θέματα εξεταστικής Ιαν-Φεβ 2026" || len(ids) != 1 || u.Data.Resolved.Attachments[ids[0]].Filename != "a.pdf" {
 		t.Errorf("decoded title %q ids %v", title, ids)
 	}
-	if u.Member.User.ID != "u" || u.Token != "tok" || u.Type != discordgo.InteractionModalSubmit {
+	if u.Member.User.ID != "u" || u.Token != "tok" || u.Type != discord.InteractionModalSubmit {
 		t.Errorf("decoded interaction %+v", u)
 	}
 }

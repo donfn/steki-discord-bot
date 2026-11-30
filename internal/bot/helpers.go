@@ -9,17 +9,17 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/dc"
 	"steki-bot/internal/moderation"
 )
 
-func HasRole(member *discordgo.Member, roleID string) bool {
+func HasRole(member *discord.Member, roleID string) bool {
 	return member != nil && slices.Contains(member.Roles, roleID)
 }
 
-func HasAnyRole(member *discordgo.Member, roleIDs []string) bool {
+func HasAnyRole(member *discord.Member, roleIDs []string) bool {
 	if member == nil {
 		return false
 	}
@@ -51,8 +51,8 @@ func UserIDFromChannelName(name string) (string, bool) {
 }
 
 // isRegisterChannel reports whether a channel is somebody's register channel.
-func IsRegisterChannel(ch *discordgo.Channel) bool {
-	if ch == nil || ch.Type != discordgo.ChannelTypeGuildText {
+func IsRegisterChannel(ch *discord.Channel) bool {
+	if ch == nil || ch.Type != discord.ChannelTypeGuildText {
 		return false
 	}
 	_, ok := UserIDFromChannelName(ch.Name)
@@ -93,17 +93,17 @@ func Quote(s string) string {
 }
 
 // channel resolves a channel, preferring the state cache.
-func (h *Core) Channel(ctx context.Context, s *discordgo.Session, channelID string) (*discordgo.Channel, error) {
+func (h *Core) Channel(ctx context.Context, s *discord.Session, channelID string) (*discord.Channel, error) {
 	if ch, err := s.State.Channel(channelID); err == nil {
 		return ch, nil
 	}
-	return s.Channel(channelID, discordgo.WithContext(ctx))
+	return s.Channel(channelID, discord.WithContext(ctx))
 }
 
 // channelExists reports whether a channel is still there. A transport or
 // permission failure is returned as an error rather than as "gone", so callers
 // never recreate a channel just because Discord was briefly unreachable.
-func (h *Core) ChannelExists(ctx context.Context, s *discordgo.Session, channelID string) (bool, error) {
+func (h *Core) ChannelExists(ctx context.Context, s *discord.Session, channelID string) (bool, error) {
 	_, err := h.Channel(ctx, s, channelID)
 	switch {
 	case err == nil:
@@ -117,9 +117,9 @@ func (h *Core) ChannelExists(ctx context.Context, s *discordgo.Session, channelI
 
 // deleteChannel removes a channel, treating an already-deleted channel as
 // success so cleanup paths stay idempotent.
-func (h *Core) DeleteChannel(ctx context.Context, s *discordgo.Session, channelID string) error {
+func (h *Core) DeleteChannel(ctx context.Context, s *discord.Session, channelID string) error {
 	err := h.Retry(ctx, "channel.delete", func() error {
-		_, derr := s.ChannelDelete(channelID, discordgo.WithContext(ctx))
+		_, derr := s.ChannelDelete(channelID, discord.WithContext(ctx))
 		return derr
 	})
 	if err != nil && dc.IsMissingResource(err) {
@@ -129,16 +129,16 @@ func (h *Core) DeleteChannel(ctx context.Context, s *discordgo.Session, channelI
 }
 
 // grantRole adds a role to a member, with retries.
-func (h *Core) GrantRole(ctx context.Context, s *discordgo.Session, guildID, userID, roleID string) error {
+func (h *Core) GrantRole(ctx context.Context, s *discord.Session, guildID, userID, roleID string) error {
 	return h.Retry(ctx, "member.role.add", func() error {
-		return s.GuildMemberRoleAdd(guildID, userID, roleID, discordgo.WithContext(ctx))
+		return s.GuildMemberRoleAdd(guildID, userID, roleID, discord.WithContext(ctx))
 	})
 }
 
 // send posts a message, logging failures rather than propagating them: a
 // member-facing message that fails should not abort the surrounding flow.
-func (h *Core) Send(s *discordgo.Session, channelID, content string) *discordgo.Message {
-	msg, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
+func (h *Core) Send(s *discord.Session, channelID, content string) *discord.Message {
+	msg, err := s.ChannelMessageSendComplex(channelID, &discord.MessageSend{
 		Content: content, AllowedMentions: moderation.SafeMentions,
 	})
 	if err != nil {
@@ -151,13 +151,13 @@ func (h *Core) Send(s *discordgo.Session, channelID, content string) *discordgo.
 }
 
 // guildMember fetches a member, preferring the state cache.
-func (h *Core) GuildMember(ctx context.Context, s *discordgo.Session, guildID, userID string) (*discordgo.Member, error) {
+func (h *Core) GuildMember(ctx context.Context, s *discord.Session, guildID, userID string) (*discord.Member, error) {
 	if m, err := s.State.Member(guildID, userID); err == nil {
 		return m, nil
 	}
-	var member *discordgo.Member
+	var member *discord.Member
 	err := h.Retry(ctx, "guild.member", func() error {
-		m, merr := s.GuildMember(guildID, userID, discordgo.WithContext(ctx))
+		m, merr := s.GuildMember(guildID, userID, discord.WithContext(ctx))
 		if merr != nil {
 			return merr
 		}
@@ -176,7 +176,7 @@ func TruncateRunes(s string, n int) string {
 }
 
 // interactionUser is whoever clicked or submitted.
-func InteractionUser(i *discordgo.InteractionCreate) *discordgo.User {
+func InteractionUser(i *discord.InteractionCreate) *discord.User {
 	if i.Member != nil && i.Member.User != nil {
 		return i.Member.User
 	}
@@ -203,7 +203,7 @@ func FormatEventCounts(counts map[string]int) string {
 
 // DisplayName is the name a member recognises as theirs: the global display
 // name when they set one, otherwise the username.
-func DisplayName(u *discordgo.User) string {
+func DisplayName(u *discord.User) string {
 	if u.GlobalName != "" {
 		return u.GlobalName
 	}

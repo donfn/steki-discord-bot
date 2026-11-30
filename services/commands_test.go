@@ -9,7 +9,7 @@ import (
 	"steki-bot/services/registration"
 	"steki-bot/services/web"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // TestEveryCommandHasOneOwner keeps the command list and the services' routes in
@@ -37,8 +37,8 @@ func TestEveryCommandHasOneOwner(t *testing.T) {
 }
 
 func TestCommandDefinitionsFitDiscordLimits(t *testing.T) {
-	var check func(path string, opts []*discordgo.ApplicationCommandOption)
-	check = func(path string, opts []*discordgo.ApplicationCommandOption) {
+	var check func(path string, opts []*discord.ApplicationCommandOption)
+	check = func(path string, opts []*discord.ApplicationCommandOption) {
 		seen := map[string]bool{}
 		required := true
 		for _, o := range opts {
@@ -50,7 +50,7 @@ func TestCommandDefinitionsFitDiscordLimits(t *testing.T) {
 			if n := utf8.RuneCountInString(o.Description); n == 0 || n > 100 {
 				t.Errorf("%s: description is %d characters, want 1-100", where, n)
 			}
-			if o.Type != discordgo.ApplicationCommandOptionSubCommand {
+			if o.Type != discord.ApplicationCommandOptionSubCommand {
 				// Required options must all come before optional ones.
 				if o.Required && !required {
 					t.Errorf("%s: required option follows an optional one", where)
@@ -77,7 +77,7 @@ func TestCommandDefinitionsFitDiscordLimits(t *testing.T) {
 // change many things at once.
 func TestEveryCommandIsStaffOnly(t *testing.T) {
 	for _, cmd := range bot.Commands() {
-		if cmd.DefaultMemberPermissions == nil || *cmd.DefaultMemberPermissions != int64(discordgo.PermissionManageGuild) {
+		if cmd.DefaultMemberPermissions == nil || *cmd.DefaultMemberPermissions != int64(discord.PermissionManageGuild) {
 			t.Errorf("/%s is not limited to staff by default", cmd.Name)
 		}
 	}
@@ -88,11 +88,11 @@ func TestEveryCommandIsStaffOnly(t *testing.T) {
 // also refuses the whole set of commands if a limit is out of range, which
 // would leave the bot with none.
 func TestEveryTextOptionIsBounded(t *testing.T) {
-	var check func(path string, opts []*discordgo.ApplicationCommandOption)
-	check = func(path string, opts []*discordgo.ApplicationCommandOption) {
+	var check func(path string, opts []*discord.ApplicationCommandOption)
+	check = func(path string, opts []*discord.ApplicationCommandOption) {
 		for _, o := range opts {
 			where := path + " " + o.Name
-			if o.Type == discordgo.ApplicationCommandOptionString && (o.MaxLength < 1 || o.MaxLength > 6000) {
+			if o.Type == discord.ApplicationCommandOptionString && (o.MaxLength < 1 || o.MaxLength > 6000) {
 				t.Errorf("%s: text option has max_length %d, want 1-6000; add it to bot.TextLimits", where, o.MaxLength)
 			}
 			check(where, o.Options)

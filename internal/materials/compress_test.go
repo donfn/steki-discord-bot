@@ -2,6 +2,7 @@ package materials
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"io"
@@ -13,24 +14,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
-
 	"steki-bot/blastdoor"
+	"steki-bot/internal/s3"
 )
 
 func header(data []byte) objectHeader {
-	return objectHeader{size: int64(len(data)), sum: sha256.Sum256(data)}
+	return objectHeader{format: formatGzip, size: int64(len(data)), sum: sha256.Sum256(data)}
 }
 
 func TestHeaderRoundTrip(t *testing.T) {
-	h := header([]byte("hello"))
-	got, ok := parseHeader(h.bytes())
-	if !ok || got != h {
-		t.Fatalf("%+v %v", got, ok)
+	for _, tc := range []struct {
+		name   string
+		format objectFormat
+		magic  string
+	}{
+		{"gzip", formatGzip, gzipMagic},
+		{"zstd", formatZstd, zstdMagic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := objectHeader{format: tc.format, size: 5, sum: sha256.Sum256([]byte("hello"))}
+			raw := h.bytes()
+			if !bytes.HasPrefix(raw, []byte(tc.magic)) {
+				t.Fatalf("magic = %q, want prefix %q", raw[:5], tc.magic)
+			}
+			got, ok := parseHeader(raw)
+			if !ok || got != h {
+				t.Fatalf("%+v %v", got, ok)
+			}
+		})
 	}
-	for _, plain := range []string{"%PDF-1.7 and plenty more bytes after the magic, enough for a header", "\xff\xd8\xff", ""} {
+	for _, plain := range []string{"%PDF-1.7 and plenty more bytes after the magic, enough for a header", "\xff\xd8\xff", "", "STKX\x01" + strings.Repeat("a", headerSize)} {
 		if _, ok := parseHeader([]byte(plain)); ok {
 			t.Errorf("%q taken for compressed", plain)
 		}
@@ -86,62 +99,194 @@ func (s iotestSmall) Read(p []byte) (int, error) {
 	return s.r.Read(p)
 }
 
-func TestCompressRejectsHostileReplies(t *testing.T) {
-	file := []byte(strings.Repeat("course material ", 100))
-	enc, _ := zstd.NewWriter(nil)
-	other := enc.EncodeAll([]byte("something else entirely"), nil)
-	good := enc.EncodeAll(file, nil)
-	for name, c := range map[string]struct {
-		reply []byte
-		ok    bool
-	}{
-		"good":       {good, true},
-		"other file": {other, false},
-		"garbage":    {[]byte("not zstd at all"), false},
-	} {
+func gzipBytes(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestCompressGzipRoundTrip(t *testing.T) {
+	cases := map[string][]byte{
+		"empty":    {},
+		"one byte": []byte("x"),
+		"small":    []byte("hello course material"),
+		"large":    []byte(strings.Repeat("%PDF course material 0123456789\n", 2000)),
+	}
+	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				io.Copy(io.Discard, r.Body)
-				w.Write(c.reply)
-			}))
-			defer ts.Close()
-			plain, _, sum, err := spool(bytes.NewReader(file))
+			out, gn, hdr, err := compressGzip(bytes.NewReader(data), int64(len(data)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer discard(plain)
-			plain.Seek(0, io.SeekStart)
-			out, _, err := NewConverter(ts.URL).compressOnce(context.Background(), plain, objectHeader{size: int64(len(file)), sum: sum})
-			if (err == nil) != c.ok {
-				t.Fatalf("err = %v", err)
+			defer discard(out)
+			if hdr.format != formatGzip || hdr.size != int64(len(data)) || hdr.sum != sha256.Sum256(data) {
+				t.Fatalf("unexpected header: %+v", hdr)
 			}
-			if err == nil {
-				discard(out)
+			if len(data) > 1024 && gn >= int64(len(data))/10 {
+				t.Errorf("compressed %d to %d bytes", len(data), gn)
+			}
+			raw := hdr.bytes()
+			if !bytes.HasPrefix(raw, []byte(gzipMagic)) {
+				t.Fatalf("header magic = %q, want %q", raw[:5], gzipMagic)
+			}
+			parsed, ok := parseHeader(raw)
+			if !ok || parsed != hdr {
+				t.Fatalf("parseHeader = %+v %v", parsed, ok)
+			}
+			r, err := decompressGzip(io.NopCloser(out), parsed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			got, err := io.ReadAll(iotestSmall{r})
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("decoded %d bytes, err=%v", len(got), err)
+			}
+		})
+	}
+
+	if _, _, _, err := compressGzip(bytes.NewReader([]byte("abc")), 5); err == nil {
+		t.Fatal("accepted mismatched input size")
+	}
+}
+
+func TestVerifyGzipRejectsBadData(t *testing.T) {
+	file := []byte(strings.Repeat("course material ", 100))
+	hdr := header(file)
+	for name, c := range map[string]struct {
+		payload []byte
+		ok      bool
+	}{
+		"good":       {gzipBytes(t, file), true},
+		"other file": {gzipBytes(t, []byte("something else entirely")), false},
+		"garbage":    {[]byte("not gzip at all"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := os.CreateTemp("", "steki-gzip-test-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer discard(f)
+			if _, err := f.Write(c.payload); err != nil {
+				t.Fatal(err)
+			}
+			err = verifyGzip(f, hdr)
+			if (err == nil) != c.ok {
+				t.Fatalf("verifyGzip err = %v, want ok=%v", err, c.ok)
 			}
 		})
 	}
 }
 
+func TestLegacyZstdDecompress(t *testing.T) {
+	file := []byte(strings.Repeat("legacy zstd course material ", 100))
+	hdr := objectHeader{format: formatZstd, size: int64(len(file)), sum: sha256.Sum256(file)}
+	raw := hdr.bytes()
+	parsed, ok := parseHeader(raw)
+	if !ok || parsed.format != formatZstd || parsed != hdr {
+		t.Fatalf("parseHeader(STKZ) = %+v %v", parsed, ok)
+	}
+
+	for name, c := range map[string]struct {
+		reply []byte
+		ok    bool
+	}{
+		"good":     {file, true},
+		"tampered": {bytes.Replace(bytes.Clone(file), []byte("legacy"), []byte("forged"), 1), false},
+		"short":    {file[:len(file)/2], false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/healthz":
+					w.WriteHeader(http.StatusNoContent)
+				case "/decompress":
+					io.Copy(io.Discard, r.Body)
+					w.Write(c.reply)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+			r, err := NewConverter(ts.URL).decompress(context.Background(), io.NopCloser(bytes.NewReader([]byte("zstd-bytes"))), parsed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			got, err := io.ReadAll(iotestSmall{r})
+			if c.ok {
+				if err != nil || !bytes.Equal(got, file) {
+					t.Fatalf("got %d bytes, err=%v", len(got), err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("accepted bad legacy zstd reply")
+			}
+			if len(got) >= len(file) {
+				t.Errorf("handed over %d of %d bytes", len(got), len(file))
+			}
+		})
+	}
+
+	t.Run("blastdoor-cli", func(t *testing.T) {
+		if _, err := exec.LookPath("zstd"); err != nil {
+			t.Skip("zstd not installed")
+		}
+		cmd := exec.Command("zstd", "-q", "-c")
+		cmd.Stdin = bytes.NewReader(file)
+		zstdPayload, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(blastdoor.Handler(slog.New(slog.NewTextHandler(io.Discard, nil))))
+		defer ts.Close()
+		r, err := NewConverter(ts.URL).decompress(context.Background(), io.NopCloser(bytes.NewReader(zstdPayload)), parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, file) {
+			t.Fatalf("blastdoor zstd decompress: got %d bytes, err=%v", len(got), err)
+		}
+	})
+}
+
 // TestBucketEndToEnd runs the real service against a real S3 server. Point
-// STEKI_TEST_S3 at a MinIO (minioadmin credentials); it needs zstd installed.
+// STEKI_TEST_S3 at a MinIO (minioadmin credentials).
 func TestBucketEndToEnd(t *testing.T) {
 	host := os.Getenv("STEKI_TEST_S3")
 	if host == "" {
 		t.Skip("STEKI_TEST_S3 not set")
 	}
-	if _, err := exec.LookPath("zstd"); err != nil {
-		t.Skip("zstd not installed")
-	}
 	ctx := context.Background()
 	ts := httptest.NewServer(blastdoor.Handler(slog.New(slog.NewTextHandler(io.Discard, nil))))
 	defer ts.Close()
-	client, err := minio.New(host, &minio.Options{Creds: credentials.NewStaticV4("minioadmin", "minioadmin", "")})
+	endpoint := host
+	if !strings.Contains(endpoint, "://") {
+		endpoint = "http://" + endpoint
+	}
+	const name = "steki-test"
+	client, err := s3.New(s3.Config{
+		Endpoint:  endpoint,
+		AccessKey: "minioadmin",
+		SecretKey: "minioadmin",
+		Bucket:    name,
+		PathStyle: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "steki-test"
-	if ok, _ := client.BucketExists(ctx, name); !ok {
-		if err := client.MakeBucket(ctx, name, minio.MakeBucketOptions{}); err != nil {
+	if ok, _ := client.BucketExists(ctx); !ok {
+		if err := client.CreateBucket(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,24 +307,24 @@ func TestBucketEndToEnd(t *testing.T) {
 	}
 	stored := func(key string) int64 {
 		t.Helper()
-		i, err := client.StatObject(ctx, name, key, minio.StatObjectOptions{})
+		_, size, err := client.Stat(ctx, key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return i.Size
+		return size
 	}
 
 	// A new upload is compressed under its own key.
 	if err := b.Store(ctx, "μάθημα/1-σημειώσεις.pdf", bytes.NewReader(file), int64(len(file)), TypePDF); err != nil {
 		t.Fatal(err)
 	}
-	if s := stored("μάθημα/1-σημειώσεις.pdf"); s >= int64(len(file))/10 {
+	if s := stored(MaterialPrefix + "μάθημα/1-σημειώσεις.pdf"); s >= int64(len(file))/10 {
 		t.Errorf("stored %d of %d bytes", s, len(file))
 	}
 	read("μάθημα/1-σημειώσεις.pdf", file)
 
 	// An object stored before compression existed is read as it is.
-	if err := b.put(ctx, "old.pdf", bytes.NewReader(file), int64(len(file)), TypePDF); err != nil {
+	if err := b.put(ctx, MaterialPrefix+"old.pdf", bytes.NewReader(file), int64(len(file)), TypePDF); err != nil {
 		t.Fatal(err)
 	}
 	read("old.pdf", file)
@@ -208,7 +353,7 @@ func TestBucketEndToEnd(t *testing.T) {
 		}
 		read("small", data)
 	}
-	if err := b.put(ctx, "tiny", bytes.NewReader([]byte("abc")), 3, TypePDF); err != nil {
+	if err := b.put(ctx, MaterialPrefix+"tiny", bytes.NewReader([]byte("abc")), 3, TypePDF); err != nil {
 		t.Fatal(err)
 	}
 	read("tiny", []byte("abc"))

@@ -3,7 +3,7 @@ package registration
 import (
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 )
@@ -33,7 +33,7 @@ func TestClassifyEmail(t *testing.T) {
 }
 
 func TestIdentityShowsHandleAndStripsBidi(t *testing.T) {
-	u := &discordgo.User{Username: "real", GlobalName: "Prof\u202e Smith"}
+	u := &discord.User{Username: "real", GlobalName: "Prof\u202e Smith"}
 	if got := identity(u); got != "Prof Smith (@real)" {
 		t.Fatalf("identity = %q", got)
 	}

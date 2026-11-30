@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"steki-bot/internal/ws"
 )
 
 var dataBlock = regexp.MustCompile(`(?s)<script type="application/json" id="data">(.*?)</script>`)
@@ -37,13 +37,13 @@ func pageData(t *testing.T, body string) (socket string, notes map[string]map[st
 
 type testSocket struct {
 	t    *testing.T
-	conn *websocket.Conn
+	conn *ws.Conn
 }
 
 func (e *testEnv) dial(t *testing.T, token string) *testSocket {
 	t.Helper()
 	h := http.Header{"Origin": {e.srv.URL}}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", h)
+	conn, _, err := ws.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func (s *testSocket) readAny() (map[string]any, int) {
 	_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var m map[string]any
 	if err := s.conn.ReadJSON(&m); err != nil {
-		if ce, ok := err.(*websocket.CloseError); ok {
+		if ce, ok := err.(*ws.CloseError); ok {
 			return nil, ce.Code
 		}
 		s.t.Fatal(err)
@@ -275,7 +275,7 @@ func TestSocketPassesSavesToTheMembersOtherPages(t *testing.T) {
 func TestSocketNeedsAuthFirst(t *testing.T) {
 	e := newEnv(t)
 	h := http.Header{"Origin": {e.srv.URL}}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", h)
+	conn, _, err := ws.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestSocketNeedsAuthFirst(t *testing.T) {
 
 	// Another site cannot open it.
 	bad := http.Header{"Origin": {"https://evil.example"}}
-	if _, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", bad); err == nil ||
+	if _, res, err := ws.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/s", bad); err == nil ||
 		res == nil || res.StatusCode != http.StatusForbidden {
 		t.Errorf("cross-site socket: %v", err)
 	}
@@ -335,20 +335,20 @@ func TestSocketRateLimitsEveryMessage(t *testing.T) {
 	e := newEnv(t)
 	_, _, body := e.open(t, "100")
 	first, _ := pageData(t, body)
-	ws := e.dial(t, first)
-	if m, _ := ws.read(); m["op"] != "token" {
+	sock := e.dial(t, first)
+	if m, _ := sock.read(); m["op"] != "token" {
 		t.Fatalf("first message = %v", m)
 	}
 	// Messages that are not saves cost the server a decode all the same.
 	for i := 0; i <= socketFrames; i++ {
-		_ = ws.conn.WriteJSON(map[string]any{"op": "noise"})
+		_ = sock.conn.WriteJSON(map[string]any{"op": "noise"})
 	}
-	_, code := ws.readAny()
+	_, code := sock.readAny()
 	for code == 0 {
-		_, code = ws.readAny()
+		_, code = sock.readAny()
 	}
-	if code != websocket.ClosePolicyViolation {
-		t.Errorf("close code %d after flooding with junk, want %d", code, websocket.ClosePolicyViolation)
+	if code != ws.ClosePolicyViolation {
+		t.Errorf("close code %d after flooding with junk, want %d", code, ws.ClosePolicyViolation)
 	}
 }
 

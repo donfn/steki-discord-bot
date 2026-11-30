@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -397,25 +395,5 @@ func TestRailwayEdgeReportsErrors(t *testing.T) {
 	e.api = srv.URL
 	if err := e.Sync(context.Background(), nil, []string{"192.0.2.1"}); err == nil || !strings.Contains(err.Error(), "Not Authorized") {
 		t.Fatalf("err %v", err)
-	}
-}
-
-func TestRailwayEnablerArgs(t *testing.T) {
-	dir := t.TempDir()
-	out := filepath.Join(dir, "args")
-	bin := filepath.Join(dir, "railway")
-	script := "#!/bin/sh\necho \"$@\" > " + out + "\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := RailwayEnabler(bin, "svc-123")(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(out)
-	if want := "waf under-attack enable --duration 1h --service svc-123"; strings.TrimSpace(string(got)) != want {
-		t.Fatalf("args %q, want %q", got, want)
-	}
-	if err := RailwayEnabler(filepath.Join(dir, "missing"), "")(context.Background()); err == nil {
-		t.Fatal("missing binary should fail")
 	}
 }

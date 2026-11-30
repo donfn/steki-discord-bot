@@ -1,8 +1,10 @@
 package mail
 
 import (
-	"bytes"
-	"image/png"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -23,16 +25,26 @@ func testLink() Link {
 }
 
 func TestHTMLBodyEscapesAndFillsEverything(t *testing.T) {
-	body := htmlBody(testLink(), false)
+	body := htmlBody(testLink())
 	if strings.Contains(body, "<script>") {
 		t.Fatal("member-controlled name was not escaped")
 	}
 	if strings.Contains(body, "{{") {
 		t.Fatal("a placeholder was left unfilled")
 	}
+	if strings.Contains(body, "cid:") {
+		t.Fatal("unexpected inline cid attachment reference in HTML body")
+	}
 	for _, want := range []string{
-		"https://steki.example/link?t=a.b.c&amp;x=1", "th12345<wbr>@edu.hmu.gr",
-		"/verify/uni/hmu.png", "embed/avatars/3.png", "30 λεπτά", "Σύνδεση λογαριασμού",
+		"https://steki.example/link?t=a.b.c&amp;x=1",
+		"th12345<wbr>@edu.hmu.gr",
+		"https://steki.example/verify/logo.png",
+		"/verify/uni/hmu.png",
+		"embed/avatars/3.png",
+		"Ελληνικό Μεσογειακό Πανεπιστήμιο",
+		"Σύνδεσε τον λογαριασμό σου",
+		"30 λεπτά",
+		"Σύνδεση λογαριασμού",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("email lacks %q", want)
@@ -44,7 +56,7 @@ func TestHTMLBodyEscapesAndFillsEverything(t *testing.T) {
 		l.Username = "Μαρία Παπαδάκη"
 		l.URL, l.UniLogoURL, l.LogoURL = "http://localhost:8099/link", "http://localhost:8099/verify/uni/hmu.png",
 			"http://localhost:8099/verify/logo.png"
-		if err := os.WriteFile(p, []byte(htmlBody(l, false)), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(htmlBody(l)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,58 +69,98 @@ func TestPlainBodyHasLinkAndExpiry(t *testing.T) {
 	}
 }
 
-func TestHTMLBodyWithPictureUsesTheInlineHeader(t *testing.T) {
-	body := htmlBody(testLink(), true)
-	if !strings.Contains(body, `src="cid:`+headerCID+`"`) {
-		t.Fatal("email does not show the inline header")
-	}
-	if strings.Contains(body, "embed/avatars/3.png") || strings.Contains(body, "{{") || strings.Contains(body, "<script>") {
-		t.Fatal("picture email still carries the HTML header, a placeholder or an unescaped name")
-	}
-}
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func TestRenderHeaderDrawsAPNG(t *testing.T) {
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSendVerificationLinkPayloadAndRetry(t *testing.T) {
 	l := testLink()
-	l.AvatarURL = "" // no network: the fallback disc is drawn
-	var err error
-	if l.Logo, err = os.ReadFile("../brand/logo.png"); err != nil {
-		t.Fatal(err)
-	}
-	if l.UniLogo, err = os.ReadFile("../brand/uni/hmu.png"); err != nil {
-		t.Fatal(err)
-	}
-	b, err := renderHeader(t.Context(), l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	img, err := png.Decode(bytes.NewReader(b))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w := img.Bounds().Dx(); w != headerWidth*scale {
-		t.Errorf("width = %d", w)
-	}
-	// STEKI_HEADER_PREVIEW=path writes the PNG for a visual check.
-	if p := os.Getenv("STEKI_HEADER_PREVIEW"); p != "" {
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			t.Fatal(err)
+
+	var attempts int
+	var gotReq resendEmailRequest
+	var gotRaw map[string]any
+	var gotAuth, gotURL, gotCT string
+
+	m := New("re_test_key", "Steki <steki@poiw.org>", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m.retryDelay = time.Millisecond
+	m.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		gotAuth = r.Header.Get("Authorization")
+		gotURL = r.URL.String()
+		gotCT = r.Header.Get("Content-Type")
+		body, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(body, &gotReq); err != nil {
+			t.Errorf("unmarshal request: %v", err)
 		}
+		if err := json.Unmarshal(body, &gotRaw); err != nil {
+			t.Errorf("unmarshal raw request: %v", err)
+		}
+		if attempts == 1 {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader(`{"message":"temporary failure"}`)),
+				Header:     make(http.Header),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"id":"msg_123"}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+
+	if err := m.SendVerificationLink(t.Context(), l); err != nil {
+		t.Fatalf("SendVerificationLink failed: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+	if gotURL != resendEmailsURL {
+		t.Errorf("url = %q, want %q", gotURL, resendEmailsURL)
+	}
+	if gotAuth != "Bearer re_test_key" {
+		t.Errorf("auth = %q, want Bearer re_test_key", gotAuth)
+	}
+	if gotCT != "application/json" {
+		t.Errorf("content-type = %q, want application/json", gotCT)
+	}
+	if gotReq.From != "Steki <steki@poiw.org>" || len(gotReq.To) != 1 || gotReq.To[0] != l.Email || gotReq.Subject != subject {
+		t.Errorf("envelope = %+v", gotReq)
+	}
+	if _, hasAttachments := gotRaw["attachments"]; hasAttachments {
+		t.Errorf("payload unexpectedly includes attachments: %v", gotRaw["attachments"])
+	}
+	if !strings.Contains(gotReq.Html, "https://steki.example/verify/logo.png") ||
+		!strings.Contains(gotReq.Html, "embed/avatars/3.png") ||
+		!strings.Contains(gotReq.Html, "th12345<wbr>@edu.hmu.gr") {
+		t.Errorf("html body missing expected HTML header elements")
+	}
+	if strings.Contains(gotReq.Html, "<script>") || strings.Contains(gotReq.Html, "{{") || strings.Contains(gotReq.Html, "cid:") {
+		t.Errorf("html body has unescaped script, placeholder, or cid reference")
+	}
+	if !strings.Contains(gotReq.Text, l.URL) || !strings.Contains(gotReq.Text, "30 λεπτά") {
+		t.Errorf("plain text body = %q", gotReq.Text)
 	}
 }
 
-func TestRenderHeaderNeedsTheLogos(t *testing.T) {
-	if _, err := renderHeader(t.Context(), testLink()); err == nil {
-		t.Fatal("drew a header without logos")
-	}
-}
+func TestSendVerificationLinkFailsAfterRetries(t *testing.T) {
+	var attempts int
+	m := New("re_test_key", "Steki <steki@poiw.org>", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m.retryDelay = time.Millisecond
+	m.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       io.NopCloser(strings.NewReader(`{"message":"boom"}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
 
-func TestWrapSplitsAnAddressAtTheAt(t *testing.T) {
-	f := newFace(boldFont, 13)
-	got := wrap(f, "th12345678@edu.hmu.gr", 110, 2)
-	if len(got) != 2 || !strings.HasPrefix(got[1], "@") {
-		t.Errorf("wrap = %q", got)
+	err := m.SendVerificationLink(t.Context(), testLink())
+	if err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("err = %v, want 500 error", err)
 	}
-	if got := wrap(f, strings.Repeat("Μεσογειακό ", 10), 120, 3); len(got) != 3 || !strings.HasSuffix(got[2], "…") {
-		t.Errorf("long text = %q", got)
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
 	}
 }

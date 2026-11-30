@@ -3,15 +3,15 @@ package web
 import (
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 )
 
 func TestMayUpload(t *testing.T) {
-	member := func(roles ...string) *discordgo.Member { return &discordgo.Member{Roles: roles} }
+	member := func(roles ...string) *discord.Member { return &discord.Member{Roles: roles} }
 	for name, tc := range map[string]struct {
-		m    *discordgo.Member
+		m    *discord.Member
 		want bool
 	}{
 		"verified member":  {member(bot.HMURoleID), true},

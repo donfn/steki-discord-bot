@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -18,7 +18,7 @@ func discordTime(t time.Time) string {
 	return fmt.Sprintf("<t:%d:f> (<t:%d:R>)", t.Unix(), t.Unix())
 }
 
-func (h *Handler) cmdGuardStatus(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdGuardStatus(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -56,7 +56,7 @@ func (h *Handler) cmdGuardStatus(s *discordgo.Session, i *discordgo.InteractionC
 	h.Reply(s, i, b.String())
 }
 
-func (h *Handler) cmdGuardRestrict(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdGuardRestrict(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	if user.Bot {
 		h.Reply(s, i, "Δεν γίνεται περιορισμός σε bot.")
@@ -98,7 +98,7 @@ func (h *Handler) cmdGuardRestrict(s *discordgo.Session, i *discordgo.Interactio
 	h.Reply(s, i, fmt.Sprintf("🔒 Ο <@%s> μπήκε σε timeout 24 ωρών και πήρε DM με το captcha.", user.ID))
 }
 
-func (h *Handler) cmdGuardUngrace(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdGuardUngrace(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()

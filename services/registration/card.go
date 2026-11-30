@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/moderation"
@@ -109,71 +109,71 @@ func (c card) status() string {
 
 // buttons are the card's actions: one main action for the current step, and
 // the restart.
-func (c card) buttons() discordgo.ActionsRow {
-	var row []discordgo.MessageComponent
-	email := func(label string, style discordgo.ButtonStyle) discordgo.Button {
-		return discordgo.Button{
+func (c card) buttons() discord.ActionsRow {
+	var row []discord.MessageComponent
+	email := func(label string, style discord.ButtonStyle) discord.Button {
+		return discord.Button{
 			Label: label, Style: style, CustomID: emailButtonID,
-			Emoji: &discordgo.ComponentEmoji{Name: "📧"},
+			Emoji: &discord.ComponentEmoji{Name: "📧"},
 		}
 	}
 	switch c.state {
 	case cardAsk:
-		row = append(row, email("Ολοκλήρωση Εγγραφής", discordgo.PrimaryButton))
+		row = append(row, email("Ολοκλήρωση Εγγραφής", discord.PrimaryButton))
 	case cardSending:
-		b := email("Ολοκλήρωση Εγγραφής", discordgo.PrimaryButton)
+		b := email("Ολοκλήρωση Εγγραφής", discord.PrimaryButton)
 		b.Disabled = true
 		row = append(row, b)
 	case cardSent:
 		if strings.HasSuffix(c.email, "@edu.hmu.gr") {
-			row = append(row, discordgo.Button{
-				Label: "Άνοιγμα webmail", Style: discordgo.LinkButton, URL: "https://webmail.edu.hmu.gr",
+			row = append(row, discord.Button{
+				Label: "Άνοιγμα webmail", Style: discord.LinkButton, URL: "https://webmail.edu.hmu.gr",
 			})
 		}
-		row = append(row, email("Αλλαγή email", discordgo.SecondaryButton))
+		row = append(row, email("Αλλαγή email", discord.SecondaryButton))
 	case cardTooMany:
 	case cardExpired:
-		row = append(row, email("Στείλε μου νέο email", discordgo.PrimaryButton))
+		row = append(row, email("Στείλε μου νέο email", discord.PrimaryButton))
 	default:
-		row = append(row, email("Δοκίμασε ξανά", discordgo.PrimaryButton))
+		row = append(row, email("Δοκίμασε ξανά", discord.PrimaryButton))
 	}
 	row = append(row,
-		discordgo.Button{
-			Label: "Χρειάζομαι βοήθεια", Style: discordgo.SecondaryButton, CustomID: helpButtonID,
-			Emoji: &discordgo.ComponentEmoji{Name: "🙋"},
+		discord.Button{
+			Label: "Χρειάζομαι βοήθεια", Style: discord.SecondaryButton, CustomID: helpButtonID,
+			Emoji: &discord.ComponentEmoji{Name: "🙋"},
 		},
-		discordgo.Button{
-			Label: "Από την αρχή", Style: discordgo.SecondaryButton, CustomID: restartButtonID,
+		discord.Button{
+			Label: "Από την αρχή", Style: discord.SecondaryButton, CustomID: restartButtonID,
 			Disabled: c.state == cardSending,
 		})
-	return discordgo.ActionsRow{Components: row}
+	return discord.ActionsRow{Components: row}
 }
 
 // components renders the whole card.
-func (c card) components() []discordgo.MessageComponent {
+func (c card) components() []discord.MessageComponent {
 	color := cardColor
-	small := discordgo.SeparatorSpacingSizeSmall
-	return []discordgo.MessageComponent{discordgo.Container{
+	small := discord.SeparatorSpacingSizeSmall
+	return []discord.MessageComponent{discord.Container{
 		AccentColor: &color,
-		Components: []discordgo.MessageComponent{
-			discordgo.TextDisplay{Content: fmt.Sprintf("## Καλώς ήρθες στο Steki 👋\n"+
+		Components: []discord.MessageComponent{
+			discord.TextDisplay{Content: fmt.Sprintf("## Καλώς ήρθες στο Steki 👋\n"+
 				"<@%s>, για να μπεις πρέπει να επιβεβαιώσουμε ότι είσαι φοιτητής. Χρειάζονται 3 βήματα:", c.userID)},
-			discordgo.TextDisplay{Content: c.steps()},
-			discordgo.Separator{Spacing: &small},
-			discordgo.TextDisplay{Content: c.status()},
+			discord.TextDisplay{Content: c.steps()},
+			discord.Separator{Spacing: &small},
+			discord.TextDisplay{Content: c.status()},
 			c.buttons(),
-			discordgo.Separator{Spacing: &small},
-			discordgo.TextDisplay{Content: "-# Κόλλησες; Πάτα **Χρειάζομαι βοήθεια** για να μιλήσεις με την ομάδα, " +
+			discord.Separator{Spacing: &small},
+			discord.TextDisplay{Content: "-# Κόλλησες; Πάτα **Χρειάζομαι βοήθεια** για να μιλήσεις με την ομάδα, " +
 				"ή **Από την αρχή** για να ξεκινήσεις ξανά."},
 		},
 	}}
 }
 
 // postCard sends a new card. Only the first one pings the member.
-func (h *Handler) postCard(s *discordgo.Session, channelID string, c card) {
-	_, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
+func (h *Handler) postCard(s *discord.Session, channelID string, c card) {
+	_, err := s.ChannelMessageSendComplex(channelID, &discord.MessageSend{
 		Components:      c.components(),
-		Flags:           discordgo.MessageFlagsIsComponentsV2,
+		Flags:           discord.MessageFlagsIsComponentsV2,
 		AllowedMentions: moderation.SafeMentions,
 	})
 	if err != nil {
@@ -182,13 +182,13 @@ func (h *Handler) postCard(s *discordgo.Session, channelID string, c card) {
 }
 
 // editCard redraws an existing card.
-func (h *Handler) editCard(s *discordgo.Session, channelID, messageID string, c card) {
+func (h *Handler) editCard(s *discord.Session, channelID, messageID string, c card) {
 	rows := c.components()
-	_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+	_, err := s.ChannelMessageEditComplex(&discord.MessageEdit{
 		Channel:    channelID,
 		ID:         messageID,
 		Components: &rows,
-		Flags:      discordgo.MessageFlagsIsComponentsV2,
+		Flags:      discord.MessageFlagsIsComponentsV2,
 	})
 	if err != nil {
 		h.Log.Warn("edit registration card failed", "channel_id", channelID, "error", err)

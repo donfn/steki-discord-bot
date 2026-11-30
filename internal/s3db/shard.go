@@ -49,7 +49,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	_ "steki-bot/internal/sqlite" // registers the "sqlite" driver
 )
 
 const (

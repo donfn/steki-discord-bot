@@ -156,6 +156,8 @@ func (v *Server) Register(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+MCPGuidePath, v.mcpGuidePage)
 	}
 
+	mux.Handle("GET "+assetsPath, assetsHandler())
+
 	mux.HandleFunc("GET /verify/logo.png", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -188,12 +190,12 @@ func secure(w http.ResponseWriter) {
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 }
 
-// pageCSP allows exactly what the pages load: the pinned ALTCHA script and
-// the page's own inline script (by nonce), Google Fonts, this origin's images
-// and Discord avatars, and fetches to this origin. ALTCHA runs its proof of
-// work in blob: workers.
-const pageCSP = "default-src 'none'; script-src 'nonce-%s' https://cdn.jsdelivr.net; " +
-	"style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; " +
+// pageCSP allows exactly what the pages load: the self-hosted ALTCHA script and
+// the page's own inline script (by nonce), self-hosted fonts and stylesheets,
+// this origin's images and Discord avatars, and fetches to this origin. ALTCHA
+// runs its proof of work in blob: workers.
+const pageCSP = "default-src 'none'; script-src 'nonce-%s'; " +
+	"style-src 'self' 'unsafe-inline'; font-src 'self'; " +
 	"img-src 'self' data: https://cdn.discordapp.com; connect-src 'self'; worker-src blob:; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 

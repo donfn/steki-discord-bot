@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
 )
 
-func (h *Handler) cmdEmailWhois(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdEmailWhois(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	input := strings.TrimSpace(bot.OptString(sub.Options, "email"))
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -66,7 +66,7 @@ func (h *Handler) cmdEmailWhois(s *discordgo.Session, i *discordgo.InteractionCr
 
 // cmdEmailList shows everything bound to one account: the read that goes with
 // whois, which looks an address up rather than a person.
-func (h *Handler) cmdEmailList(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdEmailList(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -112,7 +112,7 @@ func (h *Handler) cmdEmailList(s *discordgo.Session, i *discordgo.InteractionCre
 // cmdEmailUpdate changes a recorded address: who owns it, or the address itself
 // when it was recorded wrongly. A hash can change owner but has no address to
 // correct. Nothing here touches the member's roles or verification.
-func (h *Handler) cmdEmailUpdate(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdEmailUpdate(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	input := strings.TrimSpace(bot.OptString(sub.Options, "email"))
 	user := bot.OptUser(i, sub.Options, "user")
 	unlink := false
@@ -207,7 +207,7 @@ func ownerPhrase(owner *string) string {
 	return fmt.Sprintf("ανήκει στον <@%s>", *owner)
 }
 
-func (h *Handler) cmdEmailAdd(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdEmailAdd(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	input := strings.TrimSpace(bot.OptString(sub.Options, "email"))
 	isHash := store.IsLegacyHash(input)
 	email := store.NormalizeEmail(input)
@@ -245,7 +245,7 @@ func (h *Handler) cmdEmailAdd(s *discordgo.Session, i *discordgo.InteractionCrea
 	h.Reply(s, i, fmt.Sprintf("✅ Το `%s` προστέθηκε στη βάση.", email))
 }
 
-func (h *Handler) cmdEmailRemove(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdEmailRemove(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	input := strings.TrimSpace(bot.OptString(sub.Options, "email"))
 	ctx, cancel := h.Ctx()
 	defer cancel()

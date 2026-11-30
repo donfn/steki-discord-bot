@@ -16,10 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"steki-bot/internal/jwt"
 	"steki-bot/internal/tokens"
-
-	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestTokenRoundTrip(t *testing.T) {
@@ -50,10 +48,11 @@ func TestTokenRejectsForgedExpiredAndNone(t *testing.T) {
 		t.Error("accepted an expired token")
 	}
 
-	none := jwt.NewWithClaims(jwt.SigningMethodNone, Claims{GuildID: "g1", RegisteredClaims: jwt.RegisteredClaims{
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	body, _ := json.Marshal(Claims{GuildID: "g1", RegisteredClaims: jwt.RegisteredClaims{
 		Issuer: "steki-bot", Subject: "u1", ID: "j", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 	}})
-	raw, _ := none.SignedString(jwt.UnsafeAllowNoneSignatureType)
+	raw := hdr + "." + base64.RawURLEncoding.EncodeToString(body) + "."
 	if _, err := tk.Parse(raw); err == nil {
 		t.Error("accepted an unsigned token")
 	}
@@ -162,18 +161,18 @@ func solveAt(t *testing.T, srv *httptest.Server, path, token string) string {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("challenge status %d", res.StatusCode)
 	}
-	var ch altcha.Challenge
+	var ch tokens.Challenge
 	if err := json.NewDecoder(res.Body).Decode(&ch); err != nil {
 		t.Fatal(err)
 	}
 	if ch.Parameters.Algorithm != tokens.ChallengeAlgorithm || ch.Parameters.Cost != tokens.ChallengeCost {
 		t.Fatalf("challenge parameters = %+v", ch.Parameters)
 	}
-	sol, err := altcha.SolveChallenge(altcha.SolveChallengeOptions{Challenge: ch, DeriveKey: altcha.DeriveKeyPBKDF2()})
-	if err != nil || sol == nil {
+	sol, err := tokens.SolveChallenge(ch)
+	if err != nil {
 		t.Fatalf("solve: %v", err)
 	}
-	p, _ := json.Marshal(altcha.Payload{Challenge: ch, Solution: *sol})
+	p, _ := json.Marshal(tokens.Payload{Challenge: ch, Solution: sol})
 	return base64.StdEncoding.EncodeToString(p)
 }
 

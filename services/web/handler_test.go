@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 )
@@ -15,13 +15,13 @@ import (
 // not recognise, logging "Invalid handler type" instead of failing.
 func TestRegisterHandlersAreAccepted(t *testing.T) {
 	var logged []string
-	prev := discordgo.Logger
-	discordgo.Logger = func(_ int, _ int, format string, a ...any) {
+	prev := discord.Logger
+	discord.Logger = func(_ int, _ int, format string, a ...any) {
 		logged = append(logged, fmt.Sprintf(format, a...))
 	}
-	t.Cleanup(func() { discordgo.Logger = prev })
+	t.Cleanup(func() { discord.Logger = prev })
 
-	s, err := discordgo.New("Bot test")
+	s, err := discord.New("Bot test")
 	if err != nil {
 		t.Fatal(err)
 	}

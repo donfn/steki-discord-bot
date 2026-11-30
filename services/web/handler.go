@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 	"steki-bot/internal/bot"
@@ -29,8 +29,8 @@ import (
 )
 
 // Intents are the gateway events this service reads.
-const Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers |
-	discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent
+const Intents = discord.IntentsGuilds | discord.IntentsGuildMembers |
+	discord.IntentsGuildMessages | discord.IntentsMessageContent
 
 // rpcTimeout bounds an answer from another service while a member waits.
 const rpcTimeout = 3 * time.Second
@@ -91,7 +91,7 @@ func NewHandler(cfg *config.Web, st *store.Library, an *analytics.Client, logger
 func (h *Handler) Tokens() *tokens.Tokens { return h.tokens }
 
 // Register subscribes the handler to the gateway events it serves.
-func (h *Handler) Register(s *discordgo.Session) {
+func (h *Handler) Register(s *discord.Session) {
 	h.Core.Register(s)
 	var screener materials.Screener = materials.BasicScreener{}
 	if h.cfg.GoogleAIToken != "" {
@@ -117,7 +117,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 			h.Safely("user_notes", func() { notes.Run(h.Base) })
 		}()
 	}
-	h.OnHome = func(s *discordgo.Session) { h.startMaterials(s) }
+	h.OnHome = func(s *discord.Session) { h.startMaterials(s) }
 	s.AddHandler(bot.Guard(h.Core, "message_create", h.onMessage))
 	s.AddHandler(bot.Guard(h.Core, "message_update", h.onMessageUpdate))
 	s.AddHandler(bot.Guard(h.Core, "message_delete", h.onMessageDelete))
@@ -131,7 +131,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 // already in Discord: the stickies, the cards for held files and reports, and
 // old history are brought up to date by /materials stickies, /materials cards
 // and /materials scan. The worker only picks up the work the database holds.
-func (h *Handler) startMaterials(s *discordgo.Session) {
+func (h *Handler) startMaterials(s *discord.Session) {
 	ctx, cancel := h.Ctx()
 	err := h.bucket.Check(ctx)
 	cancel()
@@ -153,7 +153,7 @@ func (h *Handler) startMaterials(s *discordgo.Session) {
 // service screens the same messages on its own connection: what it deletes is
 // hidden again by onMessageDelete, and what it restricts the author for by the
 // internal API.
-func (h *Handler) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
+func (h *Handler) onMessage(s *discord.Session, m *discord.MessageCreate) {
 	if m.Author == nil || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -171,7 +171,7 @@ func (h *Handler) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 	h.onMaterialMessage(s, ch, m.Message)
 }
 
-func (h *Handler) onMessageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
+func (h *Handler) onMessageUpdate(s *discord.Session, m *discord.MessageUpdate) {
 	if m.Message == nil || m.Author == nil || m.Author.Bot || m.GuildID == "" {
 		return
 	}
@@ -180,7 +180,7 @@ func (h *Handler) onMessageUpdate(s *discordgo.Session, m *discordgo.MessageUpda
 
 // onMessageDelete takes a deleted message's files off the material page; their
 // backups stay in the bucket.
-func (h *Handler) onMessageDelete(s *discordgo.Session, m *discordgo.MessageDelete) {
+func (h *Handler) onMessageDelete(s *discord.Session, m *discord.MessageDelete) {
 	h.forgetMaterials(s, m.GuildID, m.ChannelID, m.ID)
 }
 
@@ -217,8 +217,8 @@ func (d *droppedMessages) has(id string) bool {
 }
 
 // commandFunc handles one subcommand. The reply has already been deferred.
-type commandFunc func(h *Handler, s *discordgo.Session, i *discordgo.InteractionCreate,
-	sub *discordgo.ApplicationCommandInteractionDataOption)
+type commandFunc func(h *Handler, s *discord.Session, i *discord.InteractionCreate,
+	sub *discord.ApplicationCommandInteractionDataOption)
 
 // commandRoutes maps "command subcommand" to its handler.
 var commandRoutes = map[string]commandFunc{
@@ -241,14 +241,14 @@ func Routes() []string {
 	return out
 }
 
-func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onInteractionCreate(s *discord.Session, i *discord.InteractionCreate) {
 	switch i.Type {
-	case discordgo.InteractionMessageComponent:
+	case discord.InteractionMessageComponent:
 		if !strings.HasPrefix(i.MessageComponentData().CustomID, "reg:") {
 			h.Track("discord_interaction", bot.InteractionProps(i))
 			h.onComponent(s, i)
 		}
-	case discordgo.InteractionApplicationCommand:
+	case discord.InteractionApplicationCommand:
 		sub, path, ok := h.BeginCommand(s, i, func(p string) bool { _, ok := commandRoutes[p]; return ok })
 		if ok {
 			commandRoutes[path](h, s, i, sub)
@@ -259,7 +259,7 @@ func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.Interac
 }
 
 // onComponent handles the material buttons.
-func (h *Handler) onComponent(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onComponent(s *discord.Session, i *discord.InteractionCreate) {
 	id := i.MessageComponentData().CustomID
 	switch {
 	case strings.HasPrefix(id, reviewApprovePrefix) || strings.HasPrefix(id, reviewRejectPrefix):
@@ -278,7 +278,7 @@ func (h *Handler) onComponent(s *discordgo.Session, i *discordgo.InteractionCrea
 }
 
 // API is the service's internal API.
-func (h *Handler) API(srv *rpc.Server, s *discordgo.Session) {
+func (h *Handler) API(srv *rpc.Server, s *discord.Session) {
 	rpc.Handle(srv, rpc.PathDropMessage, func(_ context.Context, in rpc.DropMessageRequest) (rpc.None, error) {
 		h.dropped.add(in.MessageID)
 		h.forgetMaterials(s, in.GuildID, in.ChannelID, in.MessageID)

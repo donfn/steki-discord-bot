@@ -9,7 +9,7 @@ drawn in the [architecture](../../docs/ARCHITECTURE.md#ip-shield).
   decides on challenges and bans.
 - `edge.go` writes the blocks to Railway edge rules, so that the edge stops the traffic
   before it reaches the service.
-- `railway.go` switches Railway's Under Attack Mode on through the CLI.
+- `railway.go` switches Railway's Under Attack Mode on through Railway's GraphQL API.
 
 Blocks are stored in `library.ip_bans`, so a redeploy does not lift them. The bot also
 refuses banned addresses itself. This covers IPv6, which the edge rules do not match, and

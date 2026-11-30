@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"steki-bot/internal/jwt"
 )
 
 const issuer = "steki-bot"
@@ -130,7 +130,7 @@ func (t *Tokens) Issue(userID, guildID, reason, tokenID string, expires time.Tim
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.page)
+	return jwt.SignHS256(claims, t.page)
 }
 
 // IssueMaterials signs a link to the material page of one course channel.
@@ -148,7 +148,7 @@ func (t *Tokens) IssueMaterials(userID, guildID, channelID, tokenID, viewer stri
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
+	return jwt.SignHS256(claims, t.Secret)
 }
 
 // IssueSocket signs a token that opens the material page's socket once.
@@ -165,7 +165,7 @@ func (t *Tokens) IssueSocket(userID, guildID, channelID, tokenID string, expires
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
+	return jwt.SignHS256(claims, t.Secret)
 }
 
 // IssueGuide signs a link to the MCP setup page, shared by everyone.
@@ -181,17 +181,19 @@ func (t *Tokens) IssueGuide(userID, guildID, tokenID string, expires time.Time) 
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
+	return jwt.SignHS256(claims, t.Secret)
 }
 
 // Parse verifies a link's signature and expiry and returns its claims.
 func (t *Tokens) Parse(raw string) (*Claims, error) {
 	var c Claims
-	_, err := jwt.ParseWithClaims(raw, &c, t.keyFor,
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithIssuer(issuer),
-		jwt.WithExpirationRequired(),
-	)
+	err := jwt.Verify(raw, &c, jwt.VerifyOptions{
+		Alg:    jwt.AlgHS256,
+		Issuer: issuer,
+		KeyFunc: func(jwt.Header) ([]any, error) {
+			return t.keysFor(&c)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -201,23 +203,19 @@ func (t *Tokens) Parse(raw string) (*Claims, error) {
 	return &c, nil
 }
 
-// keyFor picks the keys a token may be signed with by its reason, so a holder of
+// keysFor picks the keys a token may be signed with by its reason, so a holder of
 // the page key cannot forge any other kind. Links issued before the keys were
 // split carry JWT_SECRET's signature, which stays acceptable: only the web
 // service, which holds it, verifies these.
-func (t *Tokens) keyFor(tok *jwt.Token) (any, error) {
-	c, ok := tok.Claims.(*Claims)
-	if !ok {
-		return nil, errors.New("verify: unexpected claims")
-	}
-	keys := jwt.VerificationKeySet{}
+func (t *Tokens) keysFor(c *Claims) ([]any, error) {
+	var keys []any
 	if pageReason(c.Reason) && len(t.page) > 0 {
-		keys.Keys = append(keys.Keys, t.page)
+		keys = append(keys, t.page)
 	}
 	if len(t.Secret) > 0 {
-		keys.Keys = append(keys.Keys, t.Secret)
+		keys = append(keys, t.Secret)
 	}
-	if len(keys.Keys) == 0 {
+	if len(keys) == 0 {
 		return nil, errors.New("verify: no key for this token")
 	}
 	return keys, nil

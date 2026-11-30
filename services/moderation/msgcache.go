@@ -3,7 +3,7 @@ package moderation
 import (
 	"sync"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 const (
@@ -38,7 +38,7 @@ func newMsgCache(size int) *msgCache {
 }
 
 // put records a new message, evicting the oldest once the ring is full.
-func (c *msgCache) put(m *discordgo.Message) {
+func (c *msgCache) put(m *discord.Message) {
 	if m == nil || m.Author == nil || m.ID == "" {
 		return
 	}

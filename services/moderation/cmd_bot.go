@@ -5,14 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 )
 
 // cmdBotStats shows this service's health and each of the others', so a service
 // that is down shows up here even though its own commands would not answer.
-func (h *Handler) cmdBotStats(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdBotStats(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
 	defer cancel()
 

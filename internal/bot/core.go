@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 	"steki-bot/internal/config"
@@ -41,7 +41,7 @@ type Core struct {
 	// Jobs stops an on-demand command from running twice at once.
 	Jobs Jobs
 	// OnHome runs once, on the first GUILD_CREATE of the Steki guild.
-	OnHome func(*discordgo.Session)
+	OnHome func(*discord.Session)
 
 	// users serialises work on one member, so concurrent events cannot
 	// interleave and, for instance, create two channels. It holds within a
@@ -68,7 +68,7 @@ func NewCore(logger *slog.Logger, an *analytics.Client, audits AuditLog) *Core {
 }
 
 // Register subscribes to the events every service needs.
-func (c *Core) Register(s *discordgo.Session) {
+func (c *Core) Register(s *discord.Session) {
 	s.AddHandler(Guard(c, "ready", c.onReady))
 	s.AddHandler(Guard(c, "guild_create", c.onGuildCreate))
 	s.AddHandler(Guard(c, "disconnect", c.onDisconnect))
@@ -78,20 +78,20 @@ func (c *Core) Register(s *discordgo.Session) {
 // Guard adapts a handler method into a discordgo callback that cannot panic:
 // discordgo runs handlers on bare goroutines with no recovery of its own. The
 // returned function keeps the concrete signature discordgo dispatches on.
-func Guard[E any](c *Core, name string, fn func(*discordgo.Session, E)) func(*discordgo.Session, E) {
-	return func(s *discordgo.Session, e E) {
+func Guard[E any](c *Core, name string, fn func(*discord.Session, E)) func(*discord.Session, E) {
+	return func(s *discord.Session, e E) {
 		c.Safely(name, func() { fn(s, e) })
 	}
 }
 
-func (c *Core) onReady(_ *discordgo.Session, r *discordgo.Ready) {
+func (c *Core) onReady(_ *discord.Session, r *discord.Ready) {
 	c.Log.Info("gateway ready", "user", r.User.Username, "guilds", len(r.Guilds), "session", r.SessionID)
 }
 
 // onGuildCreate fires for every guild after each new gateway session. The Steki
 // guild is recognised by owning the register category: the bot is in more than
 // one server, so the ID cannot simply be taken from the first event.
-func (c *Core) onGuildCreate(s *discordgo.Session, g *discordgo.GuildCreate) {
+func (c *Core) onGuildCreate(s *discord.Session, g *discord.GuildCreate) {
 	if !IsHomeGuild(g.Guild) {
 		return
 	}
@@ -103,8 +103,8 @@ func (c *Core) onGuildCreate(s *discordgo.Session, g *discordgo.GuildCreate) {
 }
 
 // IsHomeGuild reports whether g is the Steki guild.
-func IsHomeGuild(g *discordgo.Guild) bool {
-	return g != nil && slices.ContainsFunc(g.Channels, func(c *discordgo.Channel) bool {
+func IsHomeGuild(g *discord.Guild) bool {
+	return g != nil && slices.ContainsFunc(g.Channels, func(c *discord.Channel) bool {
 		return c.ID == config.RegisterCategoryID
 	})
 }
@@ -114,13 +114,13 @@ func (c *Core) SetGuild(id string) { c.guild.Store(id) }
 
 // onDisconnect and onResumed make gateway health visible in the logs, since
 // silent reconnects were masking dropped joins.
-func (c *Core) onDisconnect(_ *discordgo.Session, _ *discordgo.Disconnect) {
+func (c *Core) onDisconnect(_ *discord.Session, _ *discord.Disconnect) {
 	c.Log.Warn("gateway disconnected")
 }
 
 // A resume replays the events missed while the connection was down, so there
 // is nothing to catch up on.
-func (c *Core) onResumed(_ *discordgo.Session, _ *discordgo.Resumed) {
+func (c *Core) onResumed(_ *discord.Session, _ *discord.Resumed) {
 	c.Log.Info("gateway resumed")
 }
 
@@ -193,25 +193,25 @@ func (c *Core) Safely(name string, fn func()) {
 // AlertMods posts to the moderator log channel. Used for every failure a
 // moderator has to know about. The post is silent; UrgentMods is for the ones an
 // admin has to act on.
-func (c *Core) AlertMods(s *discordgo.Session, format string, args ...any) {
+func (c *Core) AlertMods(s *discord.Session, format string, args ...any) {
 	c.Modlog.Post(s, fmt.Sprintf(format, args...))
 }
 
 // UrgentMods posts to the moderator log channel with a notification.
-func (c *Core) UrgentMods(s *discordgo.Session, format string, args ...any) {
+func (c *Core) UrgentMods(s *discord.Session, format string, args ...any) {
 	c.Modlog.Alert(s, fmt.Sprintf(format, args...))
 }
 
 // AlertModsOnce is AlertMods limited to one post per key per AlertEvery, so a
 // member repeating an action cannot flood the mod log.
-func (c *Core) AlertModsOnce(s *discordgo.Session, key, format string, args ...any) {
+func (c *Core) AlertModsOnce(s *discord.Session, key, format string, args ...any) {
 	if c.Gate.Allow("alert:"+key, 1, AlertEvery) {
 		c.AlertMods(s, format, args...)
 	}
 }
 
 // UrgentModsOnce is UrgentMods limited the same way.
-func (c *Core) UrgentModsOnce(s *discordgo.Session, key, format string, args ...any) {
+func (c *Core) UrgentModsOnce(s *discord.Session, key, format string, args ...any) {
 	if c.Gate.Allow("alert:"+key, 1, AlertEvery) {
 		c.UrgentMods(s, format, args...)
 	}
@@ -248,8 +248,8 @@ func NewTokenID() (string, error) {
 // and tracking only what the bot reads. Presences and voice states are not even
 // subscribed to, and emojis, stickers and threads are never looked at, so tracking
 // them would only fill the heap. MaxMessageCount stays 0.
-func NewSession(token string, intents discordgo.Intent) (*discordgo.Session, error) {
-	sess, err := discordgo.New("Bot " + token)
+func NewSession(token string, intents discord.Intent) (*discord.Session, error) {
+	sess, err := discord.New("Bot " + token)
 	if err != nil {
 		return nil, err
 	}
@@ -267,24 +267,24 @@ func NewSession(token string, intents discordgo.Intent) (*discordgo.Session, err
 // state would hold every member for the life of the process, and it never leaves
 // room for the lookups the services make (they fall back to the API). A member
 // whose roles change is dropped too, so what a later lookup caches is current.
-func (c *Core) SkipMemberCache(s *discordgo.Session) {
+func (c *Core) SkipMemberCache(s *discord.Session) {
 	s.State.TrackMembers = false
-	s.AddHandler(Guard(c, "member_cache_fill", func(s *discordgo.Session, g *discordgo.GuildCreate) {
+	s.AddHandler(Guard(c, "member_cache_fill", func(s *discord.Session, g *discord.GuildCreate) {
 		for _, m := range slices.Clone(g.Members) {
 			_ = s.State.MemberRemove(m)
 		}
 	}))
-	s.AddHandler(Guard(c, "member_cache_update", func(s *discordgo.Session, u *discordgo.GuildMemberUpdate) {
+	s.AddHandler(Guard(c, "member_cache_update", func(s *discord.Session, u *discord.GuildMemberUpdate) {
 		_ = s.State.MemberRemove(u.Member)
 	}))
 }
 
 // SlimMember keeps only what reconcile reads: who the member is, their
 // roles and when they joined.
-func SlimMember(m *discordgo.Member) *discordgo.Member {
-	s := &discordgo.Member{GuildID: m.GuildID, Roles: m.Roles, JoinedAt: m.JoinedAt}
+func SlimMember(m *discord.Member) *discord.Member {
+	s := &discord.Member{GuildID: m.GuildID, Roles: m.Roles, JoinedAt: m.JoinedAt}
 	if u := m.User; u != nil {
-		s.User = &discordgo.User{
+		s.User = &discord.User{
 			ID: u.ID, Username: u.Username, GlobalName: u.GlobalName,
 			Discriminator: u.Discriminator, Avatar: u.Avatar, Bot: u.Bot,
 		}
@@ -293,8 +293,8 @@ func SlimMember(m *discordgo.Member) *discordgo.Member {
 }
 
 // AllMembers pages through the guild's member list.
-func (c *Core) AllMembers(ctx context.Context, s *discordgo.Session, guildID string) ([]*discordgo.Member, error) {
-	var all []*discordgo.Member
+func (c *Core) AllMembers(ctx context.Context, s *discord.Session, guildID string) ([]*discord.Member, error) {
+	var all []*discord.Member
 	after := ""
 
 	for {
@@ -302,9 +302,9 @@ func (c *Core) AllMembers(ctx context.Context, s *discordgo.Session, guildID str
 			return nil, err
 		}
 
-		var page []*discordgo.Member
+		var page []*discord.Member
 		err := c.Retry(ctx, "guild.members", func() error {
-			p, perr := s.GuildMembers(guildID, after, 1000, discordgo.WithContext(ctx))
+			p, perr := s.GuildMembers(guildID, after, 1000, discord.WithContext(ctx))
 			if perr != nil {
 				return perr
 			}

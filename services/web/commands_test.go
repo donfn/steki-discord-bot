@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
-func commandReply(t *testing.T, hn *harness, run func(*discordgo.InteractionCreate)) string {
+func commandReply(t *testing.T, hn *harness, run func(*discord.InteractionCreate)) string {
 	t.Helper()
-	i := &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
+	i := &discord.InteractionCreate{Interaction: &discord.Interaction{
 		AppID: "app", Token: "tok", GuildID: testGuild,
-		Member: &discordgo.Member{User: &discordgo.User{ID: "mod1"}},
+		Member: &discord.Member{User: &discord.User{ID: "mod1"}},
 	}}
 	before := len(hn.fd.bodies["PATCH /webhooks/app/tok/messages/@original"])
 	run(i)
@@ -31,7 +31,7 @@ func commandReply(t *testing.T, hn *harness, run func(*discordgo.InteractionCrea
 
 func TestMCPRefreshEditsOnlyTheAnnouncementsWithTheOldButton(t *testing.T) {
 	hn := newHarness(t)
-	hn.s.State.User = &discordgo.User{ID: "bot"}
+	hn.s.State.User = &discord.User{ID: "bot"}
 	general := hn.fd.addChannel("general")
 	hidden := hn.fd.addChannel("staff-only")
 	hn.fd.status["GET /channels/"+hidden+"/messages"] = 403 // the bot cannot read it
@@ -55,10 +55,10 @@ func TestMCPRefreshEditsOnlyTheAnnouncementsWithTheOldButton(t *testing.T) {
 
 func TestOnDemandMaterialCommandsSayWhenTheyAreOff(t *testing.T) {
 	hn := newHarness(t) // no bucket, so no material worker and no stickies
-	for name, run := range map[string]func(*discordgo.InteractionCreate){
-		"/materials stickies": func(i *discordgo.InteractionCreate) { hn.h.cmdMaterialsStickies(hn.s, i, nil) },
-		"/materials cards":    func(i *discordgo.InteractionCreate) { hn.h.cmdMaterialsCards(hn.s, i, nil) },
-		"/mcp refresh":        func(i *discordgo.InteractionCreate) { hn.h.cmdMCPRefresh(hn.s, i, nil) },
+	for name, run := range map[string]func(*discord.InteractionCreate){
+		"/materials stickies": func(i *discord.InteractionCreate) { hn.h.cmdMaterialsStickies(hn.s, i, nil) },
+		"/materials cards":    func(i *discord.InteractionCreate) { hn.h.cmdMaterialsCards(hn.s, i, nil) },
+		"/mcp refresh":        func(i *discord.InteractionCreate) { hn.h.cmdMCPRefresh(hn.s, i, nil) },
 	} {
 		reply := commandReply(t, hn, run)
 		if !strings.Contains(reply, "απενεργοποιημέν") { // απενεργοποιημένο, -ος, -α

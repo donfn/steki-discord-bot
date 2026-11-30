@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestDupTrackerTripsOnThirdChannel(t *testing.T) {
@@ -56,16 +56,16 @@ func TestDupTrackerIsPerUserAndPerContent(t *testing.T) {
 }
 
 func TestDupKey(t *testing.T) {
-	short := &discordgo.Message{Content: "οκ"}
+	short := &discord.Message{Content: "οκ"}
 	if dupKey(short) != "" {
 		t.Error("short text was fingerprinted")
 	}
-	a := dupKey(&discordgo.Message{Content: "Free Nitro   for everyone here"})
-	b := dupKey(&discordgo.Message{Content: "free nitro for everyone HERE"})
+	a := dupKey(&discord.Message{Content: "Free Nitro   for everyone here"})
+	b := dupKey(&discord.Message{Content: "free nitro for everyone HERE"})
 	if a == "" || a != b {
 		t.Error("whitespace and case changed the fingerprint")
 	}
-	img := &discordgo.Message{Attachments: []*discordgo.MessageAttachment{{Filename: "x.png", Size: 10}}}
+	img := &discord.Message{Attachments: []*discord.MessageAttachment{{Filename: "x.png", Size: 10}}}
 	if dupKey(img) == "" {
 		t.Error("attachment-only message was not fingerprinted")
 	}

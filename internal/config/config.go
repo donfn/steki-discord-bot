@@ -9,14 +9,13 @@
 package config
 
 import (
+	"bufio"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/joho/godotenv"
 )
 
 // Discord IDs for the Steki guild. These are compile-time constants on purpose.
@@ -154,7 +153,7 @@ func (l *loader) err() error {
 }
 
 func (l *loader) common() Common {
-	_ = godotenv.Load()
+	_ = loadDotEnv(".env")
 	deployment := env("RAILWAY_DEPLOYMENT_ID")
 	if deployment == "" {
 		deployment = fmt.Sprintf("local-%d", os.Getpid())
@@ -304,4 +303,83 @@ func parseLevel(s string) slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// loadDotEnv reads KEY=VALUE pairs from path into the process environment
+// without overwriting variables that are already set.
+func loadDotEnv(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "export"); ok && len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			line = strings.TrimSpace(rest)
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if _, exists := os.LookupEnv(key); exists {
+			continue
+		}
+		os.Setenv(key, parseDotEnvValue(strings.TrimSpace(val)))
+	}
+	return sc.Err()
+}
+
+func parseDotEnvValue(val string) string {
+	if len(val) == 0 {
+		return ""
+	}
+	if val[0] == '\'' {
+		if end := strings.IndexByte(val[1:], '\''); end >= 0 {
+			return val[1 : 1+end]
+		}
+		return val[1:]
+	}
+	if val[0] == '"' {
+		var b strings.Builder
+		for i := 1; i < len(val); i++ {
+			if val[i] == '\\' && i+1 < len(val) {
+				i++
+				switch val[i] {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				case '"', '\\':
+					b.WriteByte(val[i])
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(val[i])
+				}
+				continue
+			}
+			if val[i] == '"' {
+				return b.String()
+			}
+			b.WriteByte(val[i])
+		}
+		return b.String()
+	}
+	if i := strings.Index(val, " #"); i >= 0 {
+		val = val[:i]
+	} else if i := strings.Index(val, "\t#"); i >= 0 {
+		val = val[:i]
+	}
+	return strings.TrimSpace(val)
 }

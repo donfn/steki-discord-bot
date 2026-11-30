@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 	"steki-bot/internal/bot"
@@ -26,9 +26,9 @@ import (
 )
 
 // Intents are the gateway events this service reads.
-const Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers |
-	discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent |
-	discordgo.IntentsGuildMessageReactions
+const Intents = discord.IntentsGuilds | discord.IntentsGuildMembers |
+	discord.IntentsGuildMessages | discord.IntentsMessageContent |
+	discord.IntentsGuildMessageReactions
 
 // Handler carries the service's dependencies.
 type Handler struct {
@@ -83,10 +83,10 @@ func NewHandler(cfg *config.Moderation, st *store.Guard, activity *store.Activit
 }
 
 // Register subscribes the handler to the gateway events it serves.
-func (h *Handler) Register(s *discordgo.Session) {
+func (h *Handler) Register(s *discord.Session) {
 	h.Core.Register(s)
 	h.SkipMemberCache(s)
-	h.OnHome = func(s *discordgo.Session) {
+	h.OnHome = func(s *discord.Session) {
 		h.GoLoop("status", statusEvery, func() { h.updateStatus(s) })
 		h.GoLoop("phishing_feed", phishRefreshEvery, h.refreshPhishFeed)
 		h.GoLoop("duplicate_sweep", dupWindow, func() {
@@ -114,7 +114,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 
 // installCommands keeps trying until the commands are installed: without them the
 // moderators have no way to operate any of the services.
-func (h *Handler) installCommands(s *discordgo.Session) {
+func (h *Handler) installCommands(s *discord.Session) {
 	for {
 		var err error
 		h.Safely("register_commands", func() { err = h.registerCommands(s) })
@@ -133,7 +133,7 @@ func (h *Handler) installCommands(s *discordgo.Session) {
 // registerCommands installs every service's commands on the guild. Guild commands
 // update instantly, unlike global ones. Discord replaces the whole set at once, so
 // this service does it for all three.
-func (h *Handler) registerCommands(s *discordgo.Session) error {
+func (h *Handler) registerCommands(s *discord.Session) error {
 	guildID := h.GuildID()
 	if guildID == "" || s.State.User == nil {
 		return nil
@@ -142,13 +142,13 @@ func (h *Handler) registerCommands(s *discordgo.Session) error {
 	defer cancel()
 	return h.Retry(ctx, "commands.overwrite", func() error {
 		_, err := s.ApplicationCommandBulkOverwrite(
-			s.State.User.ID, guildID, bot.Commands(), discordgo.WithContext(ctx))
+			s.State.User.ID, guildID, bot.Commands(), discord.WithContext(ctx))
 		return err
 	})
 }
 
 // onMessageDeleteBulk is a moderator purging many messages at once.
-func (h *Handler) onMessageDeleteBulk(_ *discordgo.Session, m *discordgo.MessageDeleteBulk) {
+func (h *Handler) onMessageDeleteBulk(_ *discord.Session, m *discord.MessageDeleteBulk) {
 	for _, id := range m.Messages {
 		h.msgs.take(id)
 	}
@@ -161,7 +161,7 @@ func (h *Handler) onMessageDeleteBulk(_ *discordgo.Session, m *discordgo.Message
 
 // onMemberAdd keeps the raid alarm and the activity index. The new member's
 // register channel is the registration service's.
-func (h *Handler) onMemberAdd(s *discordgo.Session, m *discordgo.GuildMemberAdd) {
+func (h *Handler) onMemberAdd(s *discord.Session, m *discord.GuildMemberAdd) {
 	if m.User == nil || m.User.Bot || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -172,7 +172,7 @@ func (h *Handler) onMemberAdd(s *discordgo.Session, m *discordgo.GuildMemberAdd)
 	h.noteJoin(m.Member)
 }
 
-func (h *Handler) onMemberRemove(_ *discordgo.Session, m *discordgo.GuildMemberRemove) {
+func (h *Handler) onMemberRemove(_ *discord.Session, m *discord.GuildMemberRemove) {
 	if m.User == nil || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -181,20 +181,20 @@ func (h *Handler) onMemberRemove(_ *discordgo.Session, m *discordgo.GuildMemberR
 }
 
 // reactionProps describes a reaction by its emoji and where it was left.
-func reactionProps(r *discordgo.MessageReaction) map[string]any {
+func reactionProps(r *discord.MessageReaction) map[string]any {
 	return map[string]any{
 		"guild_id": r.GuildID, "channel_id": r.ChannelID,
 		"emoji": r.Emoji.Name, "emoji_custom": r.Emoji.ID != "",
 	}
 }
 
-func (h *Handler) onReactionAdd(s *discordgo.Session, r *discordgo.MessageReactionAdd) {
+func (h *Handler) onReactionAdd(s *discord.Session, r *discord.MessageReactionAdd) {
 	if h.InHomeGuild(r.GuildID) && (s.State.User == nil || r.UserID != s.State.User.ID) {
 		h.Track("discord_reaction_added", reactionProps(r.MessageReaction))
 	}
 }
 
-func (h *Handler) onReactionRemove(s *discordgo.Session, r *discordgo.MessageReactionRemove) {
+func (h *Handler) onReactionRemove(s *discord.Session, r *discord.MessageReactionRemove) {
 	if h.InHomeGuild(r.GuildID) && (s.State.User == nil || r.UserID != s.State.User.ID) {
 		h.Track("discord_reaction_removed", reactionProps(r.MessageReaction))
 	}
@@ -206,7 +206,7 @@ func (h *Handler) onReactionRemove(s *discordgo.Session, r *discordgo.MessageRea
 // The previous implementation ticked every ten seconds regardless of
 // connection state, producing a steady stream of
 // "rotateStatus: no websocket connection exists" errors while reconnecting.
-func (h *Handler) updateStatus(s *discordgo.Session) {
+func (h *Handler) updateStatus(s *discord.Session) {
 	s.RLock()
 	ready := s.DataReady
 	s.RUnlock()
@@ -237,8 +237,8 @@ func (h *Handler) refreshPhishFeed() {
 }
 
 // commandFunc handles one subcommand. The reply has already been deferred.
-type commandFunc func(h *Handler, s *discordgo.Session, i *discordgo.InteractionCreate,
-	sub *discordgo.ApplicationCommandInteractionDataOption)
+type commandFunc func(h *Handler, s *discord.Session, i *discord.InteractionCreate,
+	sub *discord.ApplicationCommandInteractionDataOption)
 
 // commandRoutes maps "command subcommand" to its handler.
 var commandRoutes = map[string]commandFunc{
@@ -260,14 +260,14 @@ func Routes() []string {
 	return out
 }
 
-func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onInteractionCreate(s *discord.Session, i *discord.InteractionCreate) {
 	switch i.Type {
-	case discordgo.InteractionMessageComponent:
+	case discord.InteractionMessageComponent:
 		// The web service already counts every button press as an interaction.
 		if strings.HasPrefix(i.MessageComponentData().CustomID, intelPrefix) {
 			h.onIntelComponent(s, i)
 		}
-	case discordgo.InteractionApplicationCommand:
+	case discord.InteractionApplicationCommand:
 		sub, path, ok := h.BeginCommand(s, i, func(p string) bool { _, ok := commandRoutes[p]; return ok })
 		if ok {
 			commandRoutes[path](h, s, i, sub)
@@ -276,7 +276,7 @@ func (h *Handler) onInteractionCreate(s *discordgo.Session, i *discordgo.Interac
 }
 
 // API is the service's internal API.
-func (h *Handler) API(srv *rpc.Server, s *discordgo.Session) {
+func (h *Handler) API(srv *rpc.Server, s *discord.Session) {
 	lift := guardLifter{h: h, s: s}
 	rpc.Handle(srv, rpc.PathGuardActive, func(ctx context.Context, in rpc.ClaimsRequest) (rpc.ActiveAnswer, error) {
 		ok, err := lift.TokenActive(ctx, &in.Claims)
@@ -303,7 +303,7 @@ func (h *Handler) API(srv *rpc.Server, s *discordgo.Session) {
 
 // screenTitle checks an upload's title the way onMessage checks a message, for
 // the web service, which keeps no phishing list of its own.
-func (h *Handler) screenTitle(s *discordgo.Session, in rpc.ScreenTitleRequest) rpc.ScreenTitleAnswer {
+func (h *Handler) screenTitle(s *discord.Session, in rpc.ScreenTitleRequest) rpc.ScreenTitleAnswer {
 	var ans rpc.ScreenTitleAnswer
 	if matched, ok := h.linkChk.Flag(in.Title); ok {
 		ans.Flagged, ans.Matched = true, matched
@@ -320,7 +320,7 @@ func (h *Handler) screenTitle(s *discordgo.Session, in rpc.ScreenTitleRequest) r
 }
 
 // syncRoster refreshes the activity index from a full member list.
-func (h *Handler) syncRoster(s *discordgo.Session) {
+func (h *Handler) syncRoster(s *discord.Session) {
 	guildID := h.GuildID()
 	if guildID == "" {
 		return

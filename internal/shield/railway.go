@@ -3,23 +3,31 @@ package shield
 import (
 	"context"
 	"fmt"
-	"os/exec"
-	"strings"
 )
 
-// RailwayEnabler returns an Enabler that runs the Railway CLI, authenticated
-// by the RAILWAY_TOKEN project token already in the environment. serviceID is
-// the service to protect; bin is the CLI binary.
-func RailwayEnabler(bin, serviceID string) Enabler {
-	return func(ctx context.Context) error {
-		args := []string{"waf", "under-attack", "enable", "--duration", "1h"}
-		if serviceID != "" {
-			args = append(args, "--service", serviceID)
-		}
-		out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("railway %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return nil
+// underAttackDurationSeconds is one hour, matching Railway's "1h" preset for
+// Under Attack Mode.
+const underAttackDurationSeconds = 3600
+
+// EnableUnderAttack switches Railway's Under Attack Mode on for one hour via
+// Railway's GraphQL API.
+func (e *RailwayEdge) EnableUnderAttack(ctx context.Context) error {
+	err := e.call(ctx, `mutation SetServiceUnderAttackMode($input: SetServiceUnderAttackModeInput!) {
+		setServiceUnderAttackMode(input: $input) { id enabled underAttackModeUntil } }`,
+		map[string]any{"input": map[string]any{
+			"serviceId":       e.serviceID,
+			"environmentId":   e.environmentID,
+			"enabled":         true,
+			"durationSeconds": underAttackDurationSeconds,
+		}}, nil)
+	if err != nil {
+		return fmt.Errorf("enable under attack mode: %w", err)
 	}
+	return nil
+}
+
+// RailwayEnabler returns an Enabler that switches Railway's Under Attack Mode
+// on for one hour via Railway's GraphQL API, authenticated with a project token.
+func RailwayEnabler(token, serviceID, environmentID string) Enabler {
+	return NewRailwayEdge(token, serviceID, environmentID).EnableUnderAttack
 }

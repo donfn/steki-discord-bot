@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	sqlite "modernc.org/sqlite"
+	"steki-bot/internal/sqlite"
 )
 
 // The driver wraps SQLite's and adds one thing: once a statement outside a

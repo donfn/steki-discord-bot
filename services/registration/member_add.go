@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/config"
@@ -14,7 +14,7 @@ import (
 
 // onMemberAdd records a join, greets the member and gives them a registration
 // channel.
-func (h *Handler) onMemberAdd(s *discordgo.Session, m *discordgo.GuildMemberAdd) {
+func (h *Handler) onMemberAdd(s *discord.Session, m *discord.GuildMemberAdd) {
 	if m.User == nil || m.User.Bot || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -43,7 +43,7 @@ func (h *Handler) onMemberAdd(s *discordgo.Session, m *discordgo.GuildMemberAdd)
 //
 // It reports whether the member ends up with a register channel; the moderators
 // have already been told when it does not.
-func (h *Handler) ensureRegisterChannel(s *discordgo.Session, guildID string, user *discordgo.User) bool {
+func (h *Handler) ensureRegisterChannel(s *discord.Session, guildID string, user *discord.User) bool {
 	defer h.LockUser(user.ID)()
 
 	ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
@@ -95,22 +95,22 @@ func (h *Handler) ensureRegisterChannel(s *discordgo.Session, guildID string, us
 
 // registerChannelData describes a member's registration channel: hidden from
 // everyone except the member and the moderators who watch registrations.
-func registerChannelData(guildID, userID string) discordgo.GuildChannelCreateData {
-	return discordgo.GuildChannelCreateData{
+func registerChannelData(guildID, userID string) discord.GuildChannelCreateData {
+	return discord.GuildChannelCreateData{
 		Name:  bot.RegisterChannelName(userID),
-		Type:  discordgo.ChannelTypeGuildText,
+		Type:  discord.ChannelTypeGuildText,
 		Topic: "Ολοκλήρωσε την εγγραφή σου για να δεις όλα τα κανάλια του Steki.",
-		PermissionOverwrites: []*discordgo.PermissionOverwrite{
+		PermissionOverwrites: []*discord.PermissionOverwrite{
 			{
 				ID:   guildID, // @everyone
-				Type: discordgo.PermissionOverwriteTypeRole,
-				Deny: discordgo.PermissionViewChannel,
+				Type: discord.PermissionOverwriteTypeRole,
+				Deny: discord.PermissionViewChannel,
 			},
 			memberOverwrite(userID),
 			{
 				ID:    bot.ModViewRoleID,
-				Type:  discordgo.PermissionOverwriteTypeRole,
-				Allow: discordgo.PermissionViewChannel,
+				Type:  discord.PermissionOverwriteTypeRole,
+				Allow: discord.PermissionViewChannel,
 			},
 		},
 	}
@@ -120,16 +120,16 @@ func registerChannelData(guildID, userID string) discordgo.GuildChannelCreateDat
 // roles are picked by reaction) but not write: they answer through the
 // buttons and the email form. Moderators keep whatever their roles give them.
 const (
-	registerMemberAllow = discordgo.PermissionViewChannel | discordgo.PermissionReadMessageHistory |
-		discordgo.PermissionAddReactions
-	registerMemberDeny = discordgo.PermissionSendMessages | discordgo.PermissionSendMessagesInThreads |
-		discordgo.PermissionCreatePublicThreads | discordgo.PermissionCreatePrivateThreads
+	registerMemberAllow = discord.PermissionViewChannel | discord.PermissionReadMessageHistory |
+		discord.PermissionAddReactions
+	registerMemberDeny = discord.PermissionSendMessages | discord.PermissionSendMessagesInThreads |
+		discord.PermissionCreatePublicThreads | discord.PermissionCreatePrivateThreads
 )
 
-func memberOverwrite(userID string) *discordgo.PermissionOverwrite {
-	return &discordgo.PermissionOverwrite{
+func memberOverwrite(userID string) *discord.PermissionOverwrite {
+	return &discord.PermissionOverwrite{
 		ID:    userID,
-		Type:  discordgo.PermissionOverwriteTypeMember,
+		Type:  discord.PermissionOverwriteTypeMember,
 		Allow: registerMemberAllow,
 		Deny:  registerMemberDeny,
 	}
@@ -138,7 +138,7 @@ func memberOverwrite(userID string) *discordgo.PermissionOverwrite {
 // reportChannelFailure makes a failed channel creation loud. The production
 // incident this replaces logged one line to stdout and returned, leaving the
 // member with no channel and nobody aware of it.
-func (h *Handler) reportChannelFailure(s *discordgo.Session, user *discordgo.User, regID string, err error) {
+func (h *Handler) reportChannelFailure(s *discord.Session, user *discord.User, regID string, err error) {
 	h.Log.Error("create register channel failed",
 		"user_id", user.ID, "username", user.Username,
 		"api_code", dc.APICode(err), "http_status", dc.RESTCode(err), "error", err)
@@ -162,7 +162,7 @@ func (h *Handler) reportChannelFailure(s *discordgo.Session, user *discordgo.Use
 }
 
 // sendWelcome points the member at their channel and posts the card there.
-func (h *Handler) sendWelcome(s *discordgo.Session, channelID, userID string) {
+func (h *Handler) sendWelcome(s *discord.Session, channelID, userID string) {
 	announcement := fmt.Sprintf("👋 Καλώς ήρθες, <@%s>! Για να μπεις στο Steki, πήγαινε εδώ: <#%s>", userID, channelID)
 	h.Send(s, config.WelcomeChannelID, announcement)
 	if dm, err := s.UserChannelCreate(userID); err == nil {
@@ -173,6 +173,6 @@ func (h *Handler) sendWelcome(s *discordgo.Session, channelID, userID string) {
 
 // postFlowIntro posts the registration card. Shared by a fresh channel and a
 // restarted one.
-func (h *Handler) postFlowIntro(s *discordgo.Session, channelID, userID string) {
+func (h *Handler) postFlowIntro(s *discord.Session, channelID, userID string) {
 	h.postCard(s, channelID, card{userID: userID, state: cardAsk})
 }

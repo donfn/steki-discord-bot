@@ -4,15 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
-	"golang.org/x/net/idna"
+	"steki-bot/internal/discord"
 )
 
 // Lookalike domains in non-Latin script must still be seen as links and
 // matched against the feed, which lists them in punycode.
 func TestLookalikeDomainsAreLinksAndMatch(t *testing.T) {
 	lookalike := "dіscord-gift.com" // Cyrillic і
-	puny, err := idna.Punycode.ToASCII(lookalike)
+	puny, err := punycodeToASCII(lookalike)
 	if err != nil || puny == lookalike {
 		t.Fatalf("punycode = %q, %v", puny, err)
 	}
@@ -24,6 +23,35 @@ func TestLookalikeDomainsAreLinksAndMatch(t *testing.T) {
 	links := urlRegex.FindAllString(text, -1)
 	if _, ok := f.Match(linkHost(links[0])); !ok {
 		t.Fatalf("lookalike %q (host %q) not matched", links[0], linkHost(links[0]))
+	}
+}
+
+func TestPunycodeToASCII(t *testing.T) {
+	// RFC 3492 Section 7.1 vectors and real-world IDN domains.
+	cases := map[string]string{
+		"example.com":      "example.com",
+		"ευ.gr":            "xn--qxa6a.gr",
+		"münchen.de":       "xn--mnchen-3ya.de",
+		"dіscord-gift.com": "xn--dscord-gift-zvj.com",
+		"bücher.example":   "xn--bcher-kva.example",
+		"日本語.jp":           "xn--wgv71a119e.jp",
+		"почта.рф":         "xn--80a1acny.xn--p1ai",
+		"sub.münchen.de":   "sub.xn--mnchen-3ya.de",
+		"mañana.com":       "xn--maana-pta.com",
+		"bühler-test.org":  "xn--bhler-test-9db.org",
+	}
+	for in, want := range cases {
+		got, err := punycodeToASCII(in)
+		if err != nil {
+			t.Errorf("punycodeToASCII(%q) error: %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("punycodeToASCII(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, err := punycodeToASCII("\xff.com"); err == nil {
+		t.Error("punycodeToASCII accepted invalid UTF-8")
 	}
 }
 
@@ -42,11 +70,11 @@ func TestLinkHostTricks(t *testing.T) {
 }
 
 func TestTextIncludesForwardedContent(t *testing.T) {
-	m := &discordgo.Message{
+	m := &discord.Message{
 		Content: "",
-		MessageSnapshots: []discordgo.MessageSnapshot{{Message: &discordgo.Message{
+		MessageSnapshots: []discord.MessageSnapshot{{Message: &discord.Message{
 			Content:     "https://scam.example/free",
-			Attachments: []*discordgo.MessageAttachment{{ID: "a"}},
+			Attachments: []*discord.MessageAttachment{{ID: "a"}},
 		}}},
 	}
 	if !ContainsURL(Text(m)) {
@@ -63,7 +91,7 @@ func TestQuoteNeutralisesCodeBlockBreakout(t *testing.T) {
 	if strings.Contains(q, "```") {
 		t.Fatalf("quoted text still closes the block: %q", q)
 	}
-	if len(SafeMentions.Parse) != 1 || SafeMentions.Parse[0] != discordgo.AllowedMentionTypeUsers {
+	if len(SafeMentions.Parse) != 1 || SafeMentions.Parse[0] != discord.AllowedMentionTypeUsers {
 		t.Fatalf("SafeMentions allows more than user pings: %+v", SafeMentions.Parse)
 	}
 }

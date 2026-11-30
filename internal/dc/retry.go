@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // maxAttempts bounds every retried Discord call.
@@ -58,7 +58,7 @@ func Do(ctx context.Context, log *slog.Logger, op string, fn func() error) error
 
 // RESTCode returns the HTTP status of a discordgo REST error, or 0.
 func RESTCode(err error) int {
-	var restErr *discordgo.RESTError
+	var restErr *discord.RESTError
 	if errors.As(err, &restErr) && restErr.Response != nil {
 		return restErr.Response.StatusCode
 	}
@@ -68,7 +68,7 @@ func RESTCode(err error) int {
 // APICode returns Discord's own numeric error code (e.g. 50035 for an invalid
 // form body), or 0 when the error carries none.
 func APICode(err error) int {
-	var restErr *discordgo.RESTError
+	var restErr *discord.RESTError
 	if errors.As(err, &restErr) && restErr.Message != nil {
 		return int(restErr.Message.Code)
 	}
@@ -100,7 +100,7 @@ func retryable(err error) bool {
 }
 
 func retryAfter(err error) (time.Duration, bool) {
-	var rl *discordgo.RateLimitError
+	var rl *discord.RateLimitError
 	if errors.As(err, &rl) && rl.RetryAfter > 0 {
 		return rl.RetryAfter, true
 	}

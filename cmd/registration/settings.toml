@@ -14,9 +14,13 @@ watchPatterns = [
   "internal/brand/**",
   "internal/config/**",
   "internal/dc/**",
+  "internal/discord/**",
+  "internal/jwt/**",
   "internal/moderation/**",
   "internal/rpc/**",
+  "internal/s3/**",
   "internal/s3db/**",
+  "internal/sqlite/**",
   "internal/store/**",
   "internal/tokens/**",
 ]

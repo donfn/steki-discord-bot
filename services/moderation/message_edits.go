@@ -5,7 +5,7 @@ import (
 
 	"steki-bot/internal/bot"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // auditLogWindow is how recent a message-delete audit entry must be to be
@@ -23,7 +23,7 @@ const auditLogWindow = 20 * time.Second
 // The previous content for the log comes from the message cache, so edits to
 // messages sent before the bot started, or evicted from the cache, are not
 // reported.
-func (h *Handler) onMessageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
+func (h *Handler) onMessageUpdate(s *discord.Session, m *discord.MessageUpdate) {
 	if m.Message == nil || m.Author == nil || m.Author.Bot || m.GuildID == "" {
 		return
 	}
@@ -63,7 +63,7 @@ func (h *Handler) onMessageUpdate(s *discordgo.Session, m *discordgo.MessageUpda
 // onMessageDelete logs deleted Steki messages for moderators, attributing the
 // deletion to whoever the audit log says removed it. Deletions by staff are
 // not reported, and, as with edits, only cached messages can be.
-func (h *Handler) onMessageDelete(s *discordgo.Session, m *discordgo.MessageDelete) {
+func (h *Handler) onMessageDelete(s *discord.Session, m *discord.MessageDelete) {
 	// Take the message even for other guilds, so the ring does not hold on to it.
 	gone, cached := h.msgs.take(m.ID)
 	if !h.InHomeGuild(m.GuildID) {
@@ -91,8 +91,8 @@ func (h *Handler) onMessageDelete(s *discordgo.Session, m *discordgo.MessageDele
 // deletedBy returns who deleted a message by authorID in channelID. Discord
 // only writes an audit entry when someone deletes another member's message, so
 // with no recent matching entry the author deleted it themselves.
-func (h *Handler) deletedBy(s *discordgo.Session, guildID, channelID, authorID string) string {
-	logs, err := s.GuildAuditLog(guildID, "", "", int(discordgo.AuditLogActionMessageDelete), 10)
+func (h *Handler) deletedBy(s *discord.Session, guildID, channelID, authorID string) string {
+	logs, err := s.GuildAuditLog(guildID, "", "", int(discord.AuditLogActionMessageDelete), 10)
 	if err != nil {
 		h.Log.Debug("read audit log failed", "error", err)
 		return authorID
@@ -104,7 +104,7 @@ func (h *Handler) deletedBy(s *discordgo.Session, guildID, channelID, authorID s
 		if entry.Options != nil && entry.Options.ChannelID != channelID {
 			continue
 		}
-		at, err := discordgo.SnowflakeTimestamp(entry.ID)
+		at, err := discord.SnowflakeTimestamp(entry.ID)
 		if err != nil || time.Since(at) > auditLogWindow {
 			continue
 		}

@@ -21,9 +21,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"steki-bot/internal/analytics"
+	"steki-bot/internal/jwt"
 )
 
 // The server is its own OAuth 2.1 authorization server, and Discord is only the
@@ -104,10 +103,10 @@ var pageHTML string
 
 var pageTmpl = template.Must(template.New("page").Parse(pageHTML))
 
-// pageCSP allows the page's own styles, Google Fonts, the bot's logo and
+// pageCSP allows the page's own styles, self-hosted fonts, the bot's logo and
 // Discord avatars, and nothing else: it runs no script.
-const pageCSP = "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
-	"font-src https://fonts.gstatic.com; img-src 'self' data: https://cdn.discordapp.com; " +
+const pageCSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; " +
+	"font-src 'self'; img-src 'self' data: https://cdn.discordapp.com; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // pageData is what the consent and error pages show.

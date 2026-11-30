@@ -1,21 +1,18 @@
 package verify
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
-
 	"steki-bot/internal/analytics"
+	"steki-bot/internal/ws"
 )
 
 // The material page keeps one socket open while it is up, and sends the
@@ -95,7 +92,7 @@ type AccessChecker interface {
 	CanRead(ctx context.Context, userID, channelID string) error
 }
 
-var upgrader = websocket.Upgrader{
+var upgrader = ws.Upgrader{
 	ReadBufferSize:    4 << 10,
 	WriteBufferSize:   4 << 10,
 	EnableCompression: true,
@@ -150,19 +147,11 @@ func (v *Server) socketToken(userID, guildID, channelID string) (string, time.Ti
 	return t, exp, err
 }
 
-// hijacker reaches the connection under the middleware's response recorders,
-// which pass it on through Unwrap.
-type hijacker struct{ http.ResponseWriter }
-
-func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(h.ResponseWriter).Hijack()
-}
-
 // pageSocket is one open socket.
 type pageSocket struct {
 	v    *Server
 	nb   Notebook
-	conn *websocket.Conn
+	conn *ws.Conn
 
 	writeMu sync.Mutex
 
@@ -264,7 +253,7 @@ func (v *Server) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer v.sockets.Add(-1)
 
-	conn, err := upgrader.Upgrade(hijacker{w}, r, nil)
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // the upgrader answered
 	}
@@ -341,7 +330,7 @@ func (s *pageSocket) run(ctx context.Context) {
 			window, frames = now, 0
 		}
 		if frames++; frames > socketFrames {
-			s.close(websocket.ClosePolicyViolation, "too many messages")
+			s.close(ws.ClosePolicyViolation, "too many messages")
 			return
 		}
 		if in.Op == "sync" {
@@ -384,7 +373,7 @@ func (s *pageSocket) keepAlive(ctx context.Context, done <-chan struct{}) {
 				return
 			}
 		case <-ping.C:
-			if err := s.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(socketWrite)); err != nil {
+			if err := s.conn.WriteControl(ws.PingMessage, nil, time.Now().Add(socketWrite)); err != nil {
 				return
 			}
 		case <-reissue.C:
@@ -442,7 +431,7 @@ func (s *pageSocket) closeFor(err error) {
 		return
 	}
 	s.v.log.Error("verify: socket check", "user_id", s.user, "channel_id", s.channel, "error", err)
-	s.close(websocket.CloseTryAgainLater, "unavailable")
+	s.close(ws.CloseTryAgainLater, "unavailable")
 }
 
 // reissue sends the page a fresh token. It reports whether that went out.
@@ -522,7 +511,7 @@ func (s *pageSocket) send(msg any) error {
 func (s *pageSocket) close(code int, reason string) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_ = s.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(socketWrite))
+	_ = s.conn.WriteControl(ws.CloseMessage, ws.FormatCloseMessage(code, reason), time.Now().Add(socketWrite))
 }
 
 // randomID returns a token ID.

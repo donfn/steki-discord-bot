@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/config"
@@ -113,7 +113,7 @@ func (src *materialSource) Report(ctx context.Context, userID, channelID, fileID
 
 // reportCard is the log-channel message for one report. A pulled file gets
 // the admin's buttons; a declined report is only for the record.
-func reportCard(m *store.Material, r *store.Report, imageURL string) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
+func reportCard(m *store.Material, r *store.Report, imageURL string) (*discord.MessageEmbed, []discord.MessageComponent) {
 	desc := "Ο αυτόματος έλεγχος έκρινε την αναφορά βάσιμη, οπότε το αρχείο κρύφτηκε από τη σελίδα υλικού. Το αντίγραφο στο bucket μένει μέχρι να αποφασίσει κάποιος admin."
 	color := 0xE67E22
 	switch {
@@ -123,11 +123,11 @@ func reportCard(m *store.Material, r *store.Report, imageURL string) (*discordgo
 	case r.Note == uncheckedNote:
 		desc = "Ο αυτόματος έλεγχος δεν ήταν διαθέσιμος, οπότε το αρχείο κρύφτηκε από τη σελίδα υλικού χωρίς έλεγχο. Το αντίγραφο στο bucket μένει μέχρι να αποφασίσει κάποιος admin."
 	}
-	e := &discordgo.MessageEmbed{
+	e := &discord.MessageEmbed{
 		Title:       "🚩 Αναφορά υλικού",
 		Description: desc,
 		Color:       color,
-		Fields: []*discordgo.MessageEmbedField{
+		Fields: []*discord.MessageEmbedField{
 			{Name: "Λόγος", Value: orDash(bot.TruncateRunes(r.Reason, 600))},
 			{Name: "Έλεγχος", Value: orDash(r.Note)},
 			{Name: "Αναφέρθηκε από", Value: "<@" + r.ReporterID + ">", Inline: true},
@@ -135,27 +135,27 @@ func reportCard(m *store.Material, r *store.Report, imageURL string) (*discordgo
 			{Name: "Κανάλι", Value: "<#" + m.ChannelID + ">", Inline: true},
 			{Name: "Μήνυμα", Value: fmt.Sprintf("[άνοιγμα](https://discord.com/channels/%s/%s/%s)", m.GuildID, m.ChannelID, m.MessageID), Inline: true},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: m.Filename},
+		Footer: &discord.MessageEmbedFooter{Text: m.Filename},
 	}
 	if m.Caption != "" {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Κείμενο", Value: bot.TruncateRunes(m.Caption, 300)})
+		e.Fields = append(e.Fields, &discord.MessageEmbedField{Name: "Κείμενο", Value: bot.TruncateRunes(m.Caption, 300)})
 	}
 	if imageURL != "" {
-		e.Image = &discordgo.MessageEmbedImage{URL: imageURL}
+		e.Image = &discord.MessageEmbedImage{URL: imageURL}
 	}
 	if r.Status == store.ReportInvalid {
 		return e, nil
 	}
-	return e, []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: "Αφαίρεση οριστικά", Style: discordgo.DangerButton, CustomID: reportRemovePrefix + m.AttachmentID},
-		discordgo.Button{Label: "Επαναφορά στη σελίδα", Style: discordgo.SuccessButton, CustomID: reportRestorePrefix + m.AttachmentID},
+	return e, []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{Label: "Αφαίρεση οριστικά", Style: discord.DangerButton, CustomID: reportRemovePrefix + m.AttachmentID},
+		discord.Button{Label: "Επαναφορά στη σελίδα", Style: discord.SuccessButton, CustomID: reportRestorePrefix + m.AttachmentID},
 	}}}
 }
 
 // announceReports posts a card for every valid report that has none and
 // returns how many it posted. A report being filed starts it; a card that
 // failed to post, or one lost to a restart, waits for /materials cards.
-func (h *Handler) announceReports(s *discordgo.Session) (posted int) {
+func (h *Handler) announceReports(s *discord.Session) (posted int) {
 	if h.mat == nil {
 		return 0
 	}
@@ -172,7 +172,7 @@ func (h *Handler) announceReports(s *discordgo.Session) (posted int) {
 
 // announceReportsPage posts the cards of one page of reports. more reports
 // whether a full page went out, so another may be waiting.
-func (h *Handler) announceReportsPage(s *discordgo.Session) (posted int, more bool) {
+func (h *Handler) announceReportsPage(s *discord.Session) (posted int, more bool) {
 	ctx, cancel := h.CtxTimeout(bot.ReapTimeout)
 	defer cancel()
 	rows, err := h.st.ReportsToAnnounce(ctx, reportCardsPerPass)
@@ -201,15 +201,15 @@ func (h *Handler) announceReportsPage(s *discordgo.Session) (posted int, more bo
 			}
 		}
 		embed, components := reportCard(m, r, url)
-		send := &discordgo.MessageSend{
-			Embeds: []*discordgo.MessageEmbed{embed}, Components: components,
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
+		send := &discord.MessageSend{
+			Embeds: []*discord.MessageEmbed{embed}, Components: components,
+			AllowedMentions: &discord.MessageAllowedMentions{},
 		}
 		if components == nil {
 			// Nothing to decide: the card is posted without a notification.
-			send.Flags = discordgo.MessageFlagsSuppressNotifications
+			send.Flags = discord.MessageFlagsSuppressNotifications
 		}
-		msg, err := s.ChannelMessageSendComplex(config.LogChannelID, send, discordgo.WithContext(ctx))
+		msg, err := s.ChannelMessageSendComplex(config.LogChannelID, send, discord.WithContext(ctx))
 		if err != nil {
 			h.Log.Error("report: post card", "attachment_id", r.AttachmentID, "error", err)
 			time.AfterFunc(reviewRetry, func() {
@@ -233,7 +233,7 @@ func (h *Handler) announceReportsPage(s *discordgo.Session) (posted int, more bo
 }
 
 // onReportButton applies an admin's decision on a reported file.
-func (h *Handler) onReportButton(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onReportButton(s *discord.Session, i *discord.InteractionCreate) {
 	id := i.MessageComponentData().CustomID
 	remove := strings.HasPrefix(id, reportRemovePrefix)
 	attachmentID := strings.TrimPrefix(strings.TrimPrefix(id, reportRemovePrefix), reportRestorePrefix)
@@ -271,7 +271,7 @@ func (h *Handler) onReportButton(s *discordgo.Session, i *discordgo.InteractionC
 		}
 	}
 
-	embed := &discordgo.MessageEmbed{Title: "🚩 Αναφορά υλικού"}
+	embed := &discord.MessageEmbed{Title: "🚩 Αναφορά υλικού"}
 	if len(i.Message.Embeds) > 0 {
 		cp := *i.Message.Embeds[0]
 		embed = &cp
@@ -286,11 +286,11 @@ func (h *Handler) onReportButton(s *discordgo.Session, i *discordgo.InteractionC
 		embed.Color = 0x2ECC71
 		embed.Description = "✅ Επαναφέρθηκε στη σελίδα υλικού από <@" + who + ">."
 	}
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{
-			Embeds: []*discordgo.MessageEmbed{embed}, Components: []discordgo.MessageComponent{},
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
+	if err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseUpdateMessage,
+		Data: &discord.InteractionResponseData{
+			Embeds: []*discord.MessageEmbed{embed}, Components: []discord.MessageComponent{},
+			AllowedMentions: &discord.MessageAllowedMentions{},
 		},
 	}); err != nil {
 		h.Log.Warn("report: update card", "error", err)

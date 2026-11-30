@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/moderation"
@@ -61,7 +61,7 @@ type spamItem struct {
 	kind  string // store.IntelMedia or store.IntelLink
 	key   string // the normalised link, or a file's lower-case name and size
 	label string
-	file  *discordgo.MessageAttachment // for media
+	file  *discord.MessageAttachment // for media
 }
 
 func (it spamItem) trackKey() string { return it.kind + ":" + it.key }
@@ -96,7 +96,7 @@ func linkKey(raw, ownHost string) (string, bool) {
 // fileKey names a file by what the message already says about it, so nothing
 // has to be downloaded to recognise a repeat. Two files with the same name and
 // byte size sent by one member within minutes are the same file.
-func fileKey(a *discordgo.MessageAttachment) string {
+func fileKey(a *discord.MessageAttachment) string {
 	return fmt.Sprintf("%s:%d", strings.ToLower(a.Filename), a.Size)
 }
 
@@ -119,7 +119,7 @@ func sha(data []byte) string {
 
 // download fetches an attachment from Discord's CDN. It is for the rare
 // message already suspected, never for every message.
-func (h *Handler) download(ctx context.Context, a *discordgo.MessageAttachment) ([]byte, bool) {
+func (h *Handler) download(ctx context.Context, a *discord.MessageAttachment) ([]byte, bool) {
 	if a.Size > intelMaxFile || !fromDiscordCDN(a.URL) {
 		return nil, false
 	}
@@ -142,7 +142,7 @@ func (h *Handler) download(ctx context.Context, a *discordgo.MessageAttachment) 
 }
 
 // itemsOf lists a message's distinct images and links. It makes no request.
-func (h *Handler) itemsOf(m *discordgo.Message) []spamItem {
+func (h *Handler) itemsOf(m *discord.Message) []spamItem {
 	var own string
 	if u, err := url.Parse(h.cfg.PublicURL); err == nil {
 		own = strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
@@ -197,9 +197,9 @@ func (h *Handler) known(ctx context.Context, it spamItem) (store.IntelEntry, boo
 
 // learn adds a repeated item to the feed and announces it. A file is
 // downloaded now, while its message still exists, so the card can show it.
-func (h *Handler) learn(ctx context.Context, s *discordgo.Session, it spamItem, userID string) {
+func (h *Handler) learn(ctx context.Context, s *discord.Session, it spamItem, userID string) {
 	key, quick := it.key, ""
-	var shown *discordgo.File
+	var shown *discord.File
 	if it.kind == store.IntelMedia {
 		data, ok := h.download(ctx, it.file)
 		if !ok {
@@ -207,7 +207,7 @@ func (h *Handler) learn(ctx context.Context, s *discordgo.Session, it spamItem, 
 		}
 		key, quick = sha(data), it.key
 		if strings.HasPrefix(it.file.ContentType, "image/") {
-			shown = &discordgo.File{Name: "intel" + fileExt(it.file.Filename), Reader: bytes.NewReader(data)}
+			shown = &discord.File{Name: "intel" + fileExt(it.file.Filename), Reader: bytes.NewReader(data)}
 		}
 	}
 	id, added, err := h.st.AddIntel(ctx, it.kind, key, quick, it.label, userID)
@@ -221,7 +221,7 @@ func (h *Handler) learn(ctx context.Context, s *discordgo.Session, it spamItem, 
 	h.Log.Info("intel: added", "intel_id", id, "kind", it.kind, "user_id", userID)
 	embed, components := intelCard(id, it, userID, shown != nil)
 	if shown != nil {
-		embed.Image = &discordgo.MessageEmbedImage{URL: "attachment://" + shown.Name}
+		embed.Image = &discord.MessageEmbedImage{URL: "attachment://" + shown.Name}
 		h.Modlog.PostCard(s, embed, components, shown)
 		return
 	}
@@ -241,7 +241,7 @@ func fileExt(name string) string {
 // screenIntel removes a message that carries an item from the feed, or that
 // repeats an image or link its author just sent, and restricts the author. A
 // repeat is added to the feed. It reports whether it removed anything.
-func (h *Handler) screenIntel(s *discordgo.Session, m *discordgo.MessageCreate) bool {
+func (h *Handler) screenIntel(s *discord.Session, m *discord.MessageCreate) bool {
 	if !flaggedPost(m.Message) || h.isModerator(s, m.Author.ID, m.GuildID, m.ChannelID) {
 		return false
 	}
@@ -294,29 +294,29 @@ func (h *Handler) screenIntel(s *discordgo.Session, m *discordgo.MessageCreate) 
 }
 
 // intelCard announces a new entry, with the button that takes it out again.
-func intelCard(id int64, it spamItem, userID string, hasImage bool) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
+func intelCard(id int64, it spamItem, userID string, hasImage bool) (*discord.MessageEmbed, []discord.MessageComponent) {
 	what := "Σύνδεσμος"
 	if it.kind == store.IntelMedia {
 		what = "Αρχείο"
 	}
-	embed := &discordgo.MessageEmbed{
+	embed := &discord.MessageEmbed{
 		Title: "🕵️ Νέα καταχώριση στο intel feed",
 		Color: intelColor,
 		Description: fmt.Sprintf("Ο χρήστης <@%s> έστειλε το ίδιο περιεχόμενο ξανά και ξανά, οπότε τα μηνύματα διαγράφηκαν "+
 			"και ο χρήστης μπήκε σε περιορισμό. Από εδώ και πέρα, κάθε μήνυμα που το περιέχει διαγράφεται "+
 			"και βάζει τον αποστολέα σε περιορισμό.", userID),
-		Fields: []*discordgo.MessageEmbedField{
+		Fields: []*discord.MessageEmbedField{
 			{Name: what, Value: "`" + moderation.Quote(clip(it.label, 200)) + "`"},
 		},
 	}
 	return embed, intelButtons(id, false)
 }
 
-func intelButtons(id int64, disabled bool) []discordgo.MessageComponent {
-	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{
+func intelButtons(id int64, disabled bool) []discord.MessageComponent {
+	return []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{
 			Label:    "Αφαίρεση από το intel feed",
-			Style:    discordgo.DangerButton,
+			Style:    discord.DangerButton,
 			CustomID: intelRemovePrefix + strconv.FormatInt(id, 10),
 			Disabled: disabled,
 		},
@@ -325,7 +325,7 @@ func intelButtons(id int64, disabled bool) []discordgo.MessageComponent {
 
 // onIntelComponent takes an entry out of the feed when staff press the button
 // on its card.
-func (h *Handler) onIntelComponent(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onIntelComponent(s *discord.Session, i *discord.InteractionCreate) {
 	if !h.InHomeGuild(i.GuildID) {
 		return
 	}
@@ -361,11 +361,11 @@ func (h *Handler) onIntelComponent(s *discordgo.Session, i *discordgo.Interactio
 	embed := *i.Message.Embeds[0]
 	embed.Color = intelRemovedColor
 	embed.Fields = append(slices.Clone(embed.Fields),
-		&discordgo.MessageEmbedField{Name: "Αφαιρέθηκε", Value: "από τον/την <@" + by + ">"})
-	err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{
-			Embeds:     []*discordgo.MessageEmbed{&embed},
+		&discord.MessageEmbedField{Name: "Αφαιρέθηκε", Value: "από τον/την <@" + by + ">"})
+	err = s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseUpdateMessage,
+		Data: &discord.InteractionResponseData{
+			Embeds:     []*discord.MessageEmbed{&embed},
 			Components: intelButtons(id, true),
 		},
 	})

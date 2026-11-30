@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 	"steki-bot/internal/bot"
@@ -206,7 +206,7 @@ func startHTTPServer(port string, st *store.Library, pages *verify.Server, mcpSr
 // newShield returns the HTTP shield. It always counts requests and refuses
 // banned addresses itself; with a Railway token it also writes its blocks to
 // the service's edge rules and can switch on Under Attack Mode.
-func newShield(cfg *config.Web, st *store.Library, sess *discordgo.Session, logger *slog.Logger) *shield.Detector {
+func newShield(cfg *config.Web, st *store.Library, sess *discord.Session, logger *slog.Logger) *shield.Detector {
 	o := shield.Options{ClientIP: verify.ClientIP, Store: st, Logger: logger}
 	o.Notify = func(e shield.Event) {
 		var msg string
@@ -227,9 +227,9 @@ func newShield(cfg *config.Web, st *store.Library, sess *discordgo.Session, logg
 			return
 		}
 		// Only a failure needs an admin; the rest is posted silently.
-		send := &discordgo.MessageSend{Content: msg, AllowedMentions: &discordgo.MessageAllowedMentions{}}
+		send := &discord.MessageSend{Content: msg, AllowedMentions: &discord.MessageAllowedMentions{}}
 		if !urgent {
-			send.Flags = discordgo.MessageFlagsSuppressNotifications
+			send.Flags = discord.MessageFlagsSuppressNotifications
 		}
 		if _, err := sess.ChannelMessageSendComplex(config.LogChannelID, send); err != nil {
 			logger.Warn("shield: log channel message", "error", err)
@@ -240,11 +240,11 @@ func newShield(cfg *config.Web, st *store.Library, sess *discordgo.Session, logg
 	case cfg.RailwayToken == "":
 		logger.Info("RAILWAY_TOKEN not set; IP blocks are enforced by the bot only, and automatic Under Attack Mode is off")
 	case cfg.RailwayServiceID == "" || cfg.RailwayEnvironmentID == "":
-		logger.Warn("RAILWAY_SERVICE_ID or RAILWAY_ENVIRONMENT_ID not set; IP blocks are enforced by the bot only")
-		o.Enable = shield.RailwayEnabler("railway", cfg.RailwayServiceID)
+		logger.Warn("RAILWAY_SERVICE_ID or RAILWAY_ENVIRONMENT_ID not set; IP blocks are enforced by the bot only, and automatic Under Attack Mode is off")
 	default:
-		o.Edge = shield.NewRailwayEdge(cfg.RailwayToken, cfg.RailwayServiceID, cfg.RailwayEnvironmentID)
-		o.Enable = shield.RailwayEnabler("railway", cfg.RailwayServiceID)
+		edge := shield.NewRailwayEdge(cfg.RailwayToken, cfg.RailwayServiceID, cfg.RailwayEnvironmentID)
+		o.Edge = edge
+		o.Enable = edge.EnableUnderAttack
 		logger.Info("IP blocks are written to the service's edge rules; automatic Under Attack Mode enabled")
 	}
 

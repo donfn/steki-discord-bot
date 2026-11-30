@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -29,7 +29,7 @@ func (h *Handler) mcpEnabled() bool {
 
 // MCPLibrary returns the mcp.Library that serves the course material, or nil
 // when the MCP server is off.
-func (h *Handler) MCPLibrary(s *discordgo.Session) mcp.Library {
+func (h *Handler) MCPLibrary(s *discord.Session) mcp.Library {
 	if !h.mcpEnabled() {
 		return nil
 	}
@@ -38,7 +38,7 @@ func (h *Handler) MCPLibrary(s *discordgo.Session) mcp.Library {
 
 type mcpLibrary struct {
 	h   *Handler
-	s   *discordgo.Session
+	s   *discord.Session
 	src *materialSource
 }
 
@@ -67,11 +67,11 @@ func (l *mcpLibrary) Reader(ctx context.Context, userID string) (mcp.Reader, err
 
 // member reads a member from the cache, falling back to Discord and caching
 // the answer.
-func (l *mcpLibrary) member(ctx context.Context, guildID, userID string) (*discordgo.Member, error) {
+func (l *mcpLibrary) member(ctx context.Context, guildID, userID string) (*discord.Member, error) {
 	if m, err := l.s.State.Member(guildID, userID); err == nil {
 		return m, nil
 	}
-	m, err := l.s.GuildMember(guildID, userID, discordgo.WithContext(ctx))
+	m, err := l.s.GuildMember(guildID, userID, discord.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ type mcpReader struct {
 // never show a course the member could not open themselves.
 func (r *mcpReader) canView(channelID string) bool {
 	p, err := r.l.s.State.UserChannelPermissions(r.userID, channelID)
-	return err == nil && p&discordgo.PermissionViewChannel != 0
+	return err == nil && p&discord.PermissionViewChannel != 0
 }
 
 func (r *mcpReader) Courses(ctx context.Context) ([]mcp.Course, error) {
@@ -102,9 +102,9 @@ func (r *mcpReader) Courses(ctx context.Context) ([]mcp.Course, error) {
 	if err != nil {
 		return nil, err
 	}
-	categories := map[string]*discordgo.Channel{}
+	categories := map[string]*discord.Channel{}
 	for _, ch := range channels {
-		if ch.Type == discordgo.ChannelTypeGuildCategory {
+		if ch.Type == discord.ChannelTypeGuildCategory {
 			categories[ch.ID] = ch
 		}
 	}
@@ -146,7 +146,7 @@ func (r *mcpReader) Courses(ctx context.Context) ([]mcp.Course, error) {
 }
 
 // check resolves a course channel the member may read.
-func (r *mcpReader) check(ctx context.Context, channelID string) (*discordgo.Channel, error) {
+func (r *mcpReader) check(ctx context.Context, channelID string) (*discord.Channel, error) {
 	ch, err := r.l.h.Channel(ctx, r.l.s, channelID)
 	if err != nil {
 		if dc.IsMissingResource(err) {
@@ -237,14 +237,14 @@ func (h *Handler) mcpGuideLink(userID string) (link, tokenID string, err error) 
 }
 
 // mcpAnnouncementCard is the message explaining the feature and its button.
-func mcpAnnouncementCard() ([]*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	embeds := []*discordgo.MessageEmbed{{
+func mcpAnnouncementCard() ([]*discord.MessageEmbed, []discord.MessageComponent) {
+	embeds := []*discord.MessageEmbed{{
 		Title: mcpAnnouncementTitle,
 		Description: "Μπορείς πλέον να συνδέσεις το **Claude** ή το **ChatGPT** με το υλικό των μαθημάτων. " +
 			"Ζήτα τους να βρουν σημειώσεις και θέματα, να διαβάσουν ένα PDF ή να σου κάνουν περίληψη, " +
 			"χωρίς να ψάχνεις κανάλι κανάλι.",
 		Color: stickyColor,
-		Fields: []*discordgo.MessageEmbedField{
+		Fields: []*discord.MessageEmbedField{
 			{Name: "Τι μπορεί να κάνει", Value: "• Να βρίσκει τα κανάλια των μαθημάτων\n" +
 				"• Να δείχνει το υλικό κάθε καναλιού με περιγραφές και ημερομηνίες\n" +
 				"• Να κατεβάζει και να διαβάζει PDF και φωτογραφίες"},
@@ -252,21 +252,21 @@ func mcpAnnouncementCard() ([]*discordgo.MessageEmbed, []discordgo.MessageCompon
 				"• Μπορεί μόνο να διαβάζει, και μόνο από τα κανάλια που βλέπεις κι εσύ\n" +
 				"• Η σύνδεση ισχύει 30 ημέρες"},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: "Πάτα το κουμπί για οδηγίες βήμα προς βήμα"},
+		Footer: &discord.MessageEmbedFooter{Text: "Πάτα το κουμπί για οδηγίες βήμα προς βήμα"},
 	}}
-	components := []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{
+	components := []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{
 			Label:    "Οδηγίες σύνδεσης",
-			Style:    discordgo.PrimaryButton,
+			Style:    discord.PrimaryButton,
 			CustomID: mcpGuideButtonID,
-			Emoji:    &discordgo.ComponentEmoji{Name: "🔌"},
+			Emoji:    &discord.ComponentEmoji{Name: "🔌"},
 		},
 	}}}
 	return embeds, components
 }
 
 // cmdMCPAnnounce posts the announcement in a channel.
-func (h *Handler) cmdMCPAnnounce(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMCPAnnounce(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	if !h.mcpEnabled() {
 		h.Reply(s, i, "Ο MCP server είναι απενεργοποιημένος: χρειάζονται τα `DISCORD_CLIENT_ID` και `DISCORD_CLIENT_SECRET` και το bucket υλικού.")
 		return
@@ -284,13 +284,13 @@ func (h *Handler) cmdMCPAnnounce(s *discordgo.Session, i *discordgo.InteractionC
 		h.Reply(s, i, fmt.Sprintf("Δεν βρήκα το κανάλι: %v", err))
 		return
 	}
-	if !h.InHomeGuild(ch.GuildID) || (ch.Type != discordgo.ChannelTypeGuildText && ch.Type != discordgo.ChannelTypeGuildNews) {
+	if !h.InHomeGuild(ch.GuildID) || (ch.Type != discord.ChannelTypeGuildText && ch.Type != discord.ChannelTypeGuildNews) {
 		h.Reply(s, i, "Διάλεξε ένα κανάλι κειμένου αυτού του server.")
 		return
 	}
 	embeds, components := mcpAnnouncementCard()
-	msg, err := s.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{Embeds: embeds, Components: components},
-		discordgo.WithContext(ctx))
+	msg, err := s.ChannelMessageSendComplex(ch.ID, &discord.MessageSend{Embeds: embeds, Components: components},
+		discord.WithContext(ctx))
 	if err != nil {
 		h.Reply(s, i, fmt.Sprintf("Δεν μπόρεσα να στείλω το μήνυμα στο <#%s>: %v", ch.ID, err))
 		return
@@ -301,17 +301,17 @@ func (h *Handler) cmdMCPAnnounce(s *discordgo.Session, i *discordgo.InteractionC
 
 // isOldMCPAnnouncement reports whether m is one of the bot's announcements
 // still carrying a link button instead of the current one.
-func isOldMCPAnnouncement(m *discordgo.Message, botID string) bool {
+func isOldMCPAnnouncement(m *discord.Message, botID string) bool {
 	if m.Author == nil || m.Author.ID != botID || len(m.Embeds) == 0 || m.Embeds[0].Title != mcpAnnouncementTitle {
 		return false
 	}
 	for _, c := range m.Components {
-		row, ok := c.(*discordgo.ActionsRow)
+		row, ok := c.(*discord.ActionsRow)
 		if !ok {
 			continue
 		}
 		for _, b := range row.Components {
-			if btn, ok := b.(*discordgo.Button); ok && btn.Style == discordgo.LinkButton {
+			if btn, ok := b.(*discord.Button); ok && btn.Style == discord.LinkButton {
 				return true
 			}
 		}
@@ -326,7 +326,7 @@ func isOldMCPAnnouncement(m *discordgo.Message, botID string) bool {
 // asks (/mcp refresh) and can be run again: an announcement that has the
 // current button is left alone. It returns how many messages it edited and how
 // many channels or messages it could not read or edit.
-func (h *Handler) refreshMCPAnnouncements(s *discordgo.Session) (edited, failed int, err error) {
+func (h *Handler) refreshMCPAnnouncements(s *discord.Session) (edited, failed int, err error) {
 	guildID := h.GuildID()
 	if guildID == "" || s.State.User == nil {
 		return 0, 0, bot.ErrGuildUnknown
@@ -339,7 +339,7 @@ func (h *Handler) refreshMCPAnnouncements(s *discordgo.Session) (edited, failed 
 	}
 	_, components := mcpAnnouncementCard()
 	for _, ch := range channels {
-		if ch.Type != discordgo.ChannelTypeGuildText && ch.Type != discordgo.ChannelTypeGuildNews {
+		if ch.Type != discord.ChannelTypeGuildText && ch.Type != discord.ChannelTypeGuildNews {
 			continue
 		}
 		if h.Base.Err() != nil {
@@ -348,11 +348,11 @@ func (h *Handler) refreshMCPAnnouncements(s *discordgo.Session) (edited, failed 
 		before := ""
 		for read := 0; read < mcpRefreshDepth; read += 100 {
 			ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
-			msgs, err := s.ChannelMessages(ch.ID, 100, before, "", "", discordgo.WithContext(ctx))
+			msgs, err := s.ChannelMessages(ch.ID, 100, before, "", "", discord.WithContext(ctx))
 			cancel()
 			if err != nil {
 				// A channel the bot cannot read holds none of its messages.
-				if dc.APICode(err) != discordgo.ErrCodeMissingAccess && dc.APICode(err) != discordgo.ErrCodeMissingPermissions {
+				if dc.APICode(err) != discord.ErrCodeMissingAccess && dc.APICode(err) != discord.ErrCodeMissingPermissions {
 					h.Log.Warn("mcp: read channel for announcements", "channel_id", ch.ID, "error", err)
 					failed++
 				}
@@ -363,9 +363,9 @@ func (h *Handler) refreshMCPAnnouncements(s *discordgo.Session) (edited, failed 
 					continue
 				}
 				ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
-				_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+				_, err := s.ChannelMessageEditComplex(&discord.MessageEdit{
 					ID: m.ID, Channel: ch.ID, Components: &components,
-				}, discordgo.WithContext(ctx))
+				}, discord.WithContext(ctx))
 				cancel()
 				if err != nil {
 					h.Log.Warn("mcp: update announcement", "message_id", m.ID, "error", err)
@@ -388,7 +388,7 @@ func (h *Handler) refreshMCPAnnouncements(s *discordgo.Session) (edited, failed 
 
 // cmdMCPRefresh brings the announcements posted with an older button up to
 // date.
-func (h *Handler) cmdMCPRefresh(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMCPRefresh(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	if !h.mcpEnabled() {
 		h.Reply(s, i, "Ο MCP server είναι απενεργοποιημένος: χρειάζονται τα `DISCORD_CLIENT_ID` και `DISCORD_CLIENT_SECRET` και το bucket υλικού.")
 		return

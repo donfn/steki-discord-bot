@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -19,7 +19,7 @@ import (
 // banReasonLimit keeps the reason inside Discord's audit-log limit.
 const banReasonLimit = 400
 
-func (h *Handler) cmdMemberBan(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMemberBan(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	reason := strings.TrimSpace(bot.OptString(sub.Options, "reason"))
 	extra := strings.TrimSpace(bot.OptString(sub.Options, "email"))
@@ -67,7 +67,7 @@ func (h *Handler) cmdMemberBan(s *discordgo.Session, i *discordgo.InteractionCre
 		auditReason = bot.TruncateRunes(reason, banReasonLimit)
 	}
 	err = h.Retry(ctx, "guild.ban", func() error {
-		return s.GuildBanCreateWithReason(i.GuildID, user.ID, auditReason, 0, discordgo.WithContext(ctx))
+		return s.GuildBanCreateWithReason(i.GuildID, user.ID, auditReason, 0, discord.WithContext(ctx))
 	})
 
 	h.Audit(user.ID, "", store.EventModAction, map[string]any{
@@ -88,7 +88,7 @@ func (h *Handler) cmdMemberBan(s *discordgo.Session, i *discordgo.InteractionCre
 	h.Reply(s, i, fmt.Sprintf("🔨 Ο <@%s> αποκλείστηκε από τον server. Δεν μπορεί να ξαναγραφτεί με: %s.", user.ID, addresses))
 }
 
-func (h *Handler) cmdMemberUnban(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMemberUnban(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	extra := strings.TrimSpace(bot.OptString(sub.Options, "email"))
 	by := bot.ActorID(i)
@@ -108,7 +108,7 @@ func (h *Handler) cmdMemberUnban(s *discordgo.Session, i *discordgo.InteractionC
 	// moderator makes sure the account and its addresses are free again.
 	discordLifted := true
 	err = h.Retry(ctx, "guild.unban", func() error {
-		return s.GuildBanDelete(i.GuildID, user.ID, discordgo.WithContext(ctx))
+		return s.GuildBanDelete(i.GuildID, user.ID, discord.WithContext(ctx))
 	})
 	if dc.IsMissingResource(err) {
 		discordLifted, err = false, nil
@@ -130,7 +130,7 @@ func (h *Handler) cmdMemberUnban(s *discordgo.Session, i *discordgo.InteractionC
 }
 
 // actorName is the moderator's name, for the server's audit log.
-func actorName(i *discordgo.InteractionCreate) string {
+func actorName(i *discord.InteractionCreate) string {
 	if i.Member != nil && i.Member.User != nil {
 		return i.Member.User.Username
 	}

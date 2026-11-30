@@ -1,14 +1,14 @@
 package registration
 
 import (
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 )
 
 // onReactionAdd implements the legacy restart reaction.
 // Both only apply inside the reacting member's own registration channel.
-func (h *Handler) onReactionAdd(s *discordgo.Session, r *discordgo.MessageReactionAdd) {
+func (h *Handler) onReactionAdd(s *discord.Session, r *discord.MessageReactionAdd) {
 	if !h.InHomeGuild(r.GuildID) || (s.State.User != nil && r.UserID == s.State.User.ID) {
 		return
 	}
@@ -22,7 +22,7 @@ func (h *Handler) onReactionAdd(s *discordgo.Session, r *discordgo.MessageReacti
 	// A thread or forum post can carry any name a member likes, so only a
 	// plain text channel counts as a register channel.
 	owner, ok := bot.UserIDFromChannelName(ch.Name)
-	if !ok || ch.Type != discordgo.ChannelTypeGuildText || owner != r.UserID {
+	if !ok || ch.Type != discord.ChannelTypeGuildText || owner != r.UserID {
 		return
 	}
 

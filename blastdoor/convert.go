@@ -15,8 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
-
-	_ "golang.org/x/image/webp" // registers the WebP decoder
 )
 
 const (
@@ -72,13 +70,16 @@ func sniffImage(b []byte) imageKind {
 }
 
 // ToJPEG converts a PNG, WebP or HEIC image to a JPEG at the highest quality.
-// Transparency is flattened onto white. HEIC goes through libheif's command
-// line tool, which applies the photo's rotation, so its memory is the
-// subprocess's and is returned when it exits.
+// Transparency is flattened onto white. WebP goes through libwebp's dwebp and
+// HEIC goes through libheif's command line tool, which applies the photo's
+// rotation, so their decoding memory is the subprocess's and is returned when
+// it exits.
 func ToJPEG(ctx context.Context, data []byte) ([]byte, error) {
 	switch sniffImage(data) {
-	case kindPNG, kindWebP:
+	case kindPNG:
 		return rasterToJPEG(data)
+	case kindWebP:
+		return webpToJPEG(ctx, data)
 	case kindHEIC:
 		return heicToJPEG(ctx, data)
 	}
@@ -164,4 +165,38 @@ func heicToJPEG(ctx context.Context, data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: converter wrote nothing", ErrUnsupportedImage)
 	}
 	return got, nil
+}
+
+func webpCommand(ctx context.Context, tool, in, out string) *exec.Cmd {
+	cmd := sandboxCommand(ctx, heifMemoryKiB, []string{"PATH=" + os.Getenv("PATH"), "TMPDIR=" + filepath.Dir(in)},
+		tool, "-quiet", in, "-o", out)
+	cmd.Dir = filepath.Dir(in)
+	return cmd
+}
+
+func webpToJPEG(ctx context.Context, data []byte) ([]byte, error) {
+	tool, err := exec.LookPath("dwebp")
+	if err != nil {
+		return nil, errors.New("blastdoor: dwebp is not installed")
+	}
+	dir, err := os.MkdirTemp("", "webp-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	in, out := filepath.Join(dir, "in.webp"), filepath.Join(dir, "out.png")
+	if err := os.WriteFile(in, data, 0o600); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, heicTimeout)
+	defer cancel()
+	if msg, err := webpCommand(ctx, tool, in, out).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrUnsupportedImage, bytes.TrimSpace(msg), err)
+	}
+	pngData, err := os.ReadFile(out)
+	if err != nil {
+		return nil, fmt.Errorf("%w: converter wrote nothing", ErrUnsupportedImage)
+	}
+	return rasterToJPEG(pngData)
 }

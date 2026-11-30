@@ -13,27 +13,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 	"sync"
 	"unicode"
 
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
+	"steki-bot/internal/s3"
 )
 
 // MaterialPrefix is the bucket folder course material lives in. Stored keys
 // (materials.object_key) do not include it: Store, Open and Delete add it.
 const MaterialPrefix = "material/"
 
-// partSize is the multipart chunk for large uploads. The client buffers one
-// chunk at a time, so this is the upload's memory cost; 5 MiB is the S3
-// minimum.
-const partSize = 5 << 20
-
 // Bucket is the S3-compatible bucket the materials are copied into.
 type Bucket struct {
-	client *minio.Client
+	client *s3.Client
 	name   string
 	// codec compresses and decompresses the objects.
 	codec *Converter
@@ -47,15 +40,13 @@ func (b *Bucket) SetCodec(c *Converter) { b.codec = c }
 // NewBucket connects to a bucket at endpoint (a URL such as
 // https://t3.storageapi.dev). Railway buckets use virtual-hosted-style URLs.
 func NewBucket(endpoint, region, accessKey, secretKey, name string) (*Bucket, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("materials: bad bucket endpoint %q", endpoint)
-	}
-	client, err := minio.New(u.Host, &minio.Options{
-		Creds:        credentials.NewStaticV4(accessKey, secretKey, ""),
-		Secure:       u.Scheme != "http",
-		Region:       region,
-		BucketLookup: minio.BucketLookupDNS,
+	client, err := s3.New(s3.Config{
+		Endpoint:  endpoint,
+		Region:    region,
+		AccessKey: accessKey,
+		SecretKey: secretKey,
+		Bucket:    name,
+		PathStyle: false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("materials: bucket client: %w", err)
@@ -65,24 +56,19 @@ func NewBucket(endpoint, region, accessKey, secretKey, name string) (*Bucket, er
 
 // put streams size bytes from r into the object at the full key as they are.
 func (b *Bucket) put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error {
-	_, err := b.client.PutObject(ctx, b.name, key, r, size, minio.PutObjectOptions{
-		ContentType: contentType,
-		PartSize:    partSize,
-		NumThreads:  1,
-	})
-	return err
+	return b.client.Put(ctx, key, r, size, contentType)
 }
 
 // Delete removes the material at key. Removing one that is not there succeeds.
 func (b *Bucket) Delete(ctx context.Context, key string) error {
 	b.writes.Lock()
 	defer b.writes.Unlock()
-	return b.client.RemoveObject(ctx, b.name, MaterialPrefix+key, minio.RemoveObjectOptions{})
+	return b.client.Delete(ctx, MaterialPrefix+key)
 }
 
 // Check confirms the bucket exists and the credentials can reach it.
 func (b *Bucket) Check(ctx context.Context) error {
-	ok, err := b.client.BucketExists(ctx, b.name)
+	ok, err := b.client.BucketExists(ctx)
 	if err != nil {
 		return err
 	}

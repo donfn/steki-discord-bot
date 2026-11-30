@@ -5,10 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"steki-bot/internal/jwt"
 )
 
 // Every token the server mints is a JWT signed with the same Ed25519 key and
@@ -54,29 +53,21 @@ func newSigner(secret, issuer string) *signer {
 }
 
 // sign returns claims as a compact JWT of the given type.
-func (s *signer) sign(typ string, claims jwt.Claims) (string, error) {
-	t := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	t.Header["typ"] = typ
-	t.Header["kid"] = s.kid
-	return t.SignedString(s.priv)
+func (s *signer) sign(typ string, claims any) (string, error) {
+	return jwt.SignEdDSA(claims, s.priv, jwt.SignOptions{Typ: typ, Kid: s.kid})
 }
 
 // parse checks raw's signature, type, issuer, audience and expiry and fills in
 // claims.
 func (s *signer) parse(typ, audience, raw string, claims jwt.Claims) error {
-	_, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
-		if got, _ := t.Header["typ"].(string); got != typ {
-			return nil, errors.New("mcp: wrong token type")
-		}
-		return s.pub, nil
-	},
-		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
-		jwt.WithIssuer(s.issuer),
-		jwt.WithAudience(audience),
-		jwt.WithExpirationRequired(),
-		jwt.WithLeeway(5*time.Second),
-	)
-	return err
+	return jwt.Verify(raw, claims, jwt.VerifyOptions{
+		Alg:      jwt.AlgEdDSA,
+		Typ:      typ,
+		Issuer:   s.issuer,
+		Audience: audience,
+		Leeway:   5 * time.Second,
+		Keys:     []any{s.pub},
+	})
 }
 
 // jwks is the public key as a JSON Web Key Set, for clients that want to

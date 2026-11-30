@@ -5,20 +5,20 @@ import (
 
 	"steki-bot/internal/bot"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // rulesEmbeds are the server rules, the note about pinned messages and the
 // role list, as one embed each so they read as separate messages.
 const rulesColor = 0xFFC900
 
-func rulesEmbeds() []*discordgo.MessageEmbed {
-	return []*discordgo.MessageEmbed{
+func rulesEmbeds() []*discord.MessageEmbed {
+	return []*discord.MessageEmbed{
 		{
 			Title:       "Κανόνες του server",
 			Description: "Ο server λειτουργεί σαν δημόσιο φόρουμ. Μην υποθέτεις ότι υπάρχει ανωνυμία ή ιδιωτικότητα στις συζητήσεις.",
 			Color:       rulesColor,
-			Fields: []*discordgo.MessageEmbedField{
+			Fields: []*discord.MessageEmbedField{
 				{Name: "Τι ισχύει", Value: "" +
 					"• Όχι spam.\n" +
 					"• Για περιεχόμενο στα όρια του ακραίου αποφασίζουν οι admins. Μη γράφεις πράγματα που μπορεί να εκθέσουν εσένα ή τους διαχειριστές.\n" +
@@ -46,7 +46,7 @@ func rulesEmbeds() []*discordgo.MessageEmbed {
 		{
 			Title: "Ρόλοι",
 			Color: rulesColor,
-			Fields: []*discordgo.MessageEmbedField{
+			Fields: []*discord.MessageEmbedField{
 				{Name: "Διαχείριση", Value: fmt.Sprintf(""+
 					"<@&%s> Οι διαχειριστές του server, με πλήρη δικαιώματα.\n"+
 					"<@&%s> Διαγράφουν μηνύματα, δημιουργούν και επεξεργάζονται κανάλια, και κάνουν ban ή time-out σε χρήστες.",
@@ -65,7 +65,7 @@ func rulesEmbeds() []*discordgo.MessageEmbed {
 }
 
 // cmdRulesPost posts the rules and the role list in a channel.
-func (h *Handler) cmdRulesPost(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRulesPost(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	opt := bot.FindOpt(sub.Options, "channel")
 	if opt == nil {
 		h.Reply(s, i, "Διάλεξε κανάλι.")
@@ -79,16 +79,16 @@ func (h *Handler) cmdRulesPost(s *discordgo.Session, i *discordgo.InteractionCre
 		h.Reply(s, i, fmt.Sprintf("Δεν βρήκα το κανάλι: %v", err))
 		return
 	}
-	if !h.InHomeGuild(ch.GuildID) || (ch.Type != discordgo.ChannelTypeGuildText && ch.Type != discordgo.ChannelTypeGuildNews) {
+	if !h.InHomeGuild(ch.GuildID) || (ch.Type != discord.ChannelTypeGuildText && ch.Type != discord.ChannelTypeGuildNews) {
 		h.Reply(s, i, "Διάλεξε ένα κανάλι κειμένου αυτού του server.")
 		return
 	}
 	// One message per embed: they stay readable and can be edited separately.
 	for _, e := range rulesEmbeds() {
-		if _, err := s.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{
-			Embeds:          []*discordgo.MessageEmbed{e},
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
-		}, discordgo.WithContext(ctx)); err != nil {
+		if _, err := s.ChannelMessageSendComplex(ch.ID, &discord.MessageSend{
+			Embeds:          []*discord.MessageEmbed{e},
+			AllowedMentions: &discord.MessageAllowedMentions{},
+		}, discord.WithContext(ctx)); err != nil {
 			h.Reply(s, i, fmt.Sprintf("Δεν μπόρεσα να στείλω όλα τα μηνύματα στο <#%s>: %v", ch.ID, err))
 			return
 		}

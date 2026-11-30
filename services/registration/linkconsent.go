@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/brand"
@@ -29,7 +29,7 @@ func universityFor(email string) string {
 // linked. The display name is chosen freely and can mimic someone else, so it
 // is shown with the account's unique @username, with control and bidi
 // characters stripped and the length capped.
-func identity(u *discordgo.User) string {
+func identity(u *discord.User) string {
 	clean := func(s string) string {
 		return bot.TruncateRunes(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -46,7 +46,7 @@ func identity(u *discordgo.User) string {
 }
 
 // linkEmail describes the registration email for one link.
-func (h *Handler) linkEmail(u *discordgo.User, email, token string) mail.Link {
+func (h *Handler) linkEmail(u *discord.User, email, token string) mail.Link {
 	uni := brand.Universities[universityFor(email)]
 	return mail.Link{
 		URL:        h.cfg.PublicURL + "/link?t=" + url.QueryEscape(token),
@@ -64,7 +64,7 @@ func (h *Handler) linkEmail(u *discordgo.User, email, token string) mail.Link {
 
 type linkConsenter struct {
 	h *Handler
-	s *discordgo.Session
+	s *discord.Session
 }
 
 // pendingRegistration returns the member's open registration when c is the
@@ -102,11 +102,11 @@ func (l linkConsenter) Pending(ctx context.Context, c *tokens.Claims) (*brand.Co
 }
 
 // user looks the member up in the gateway cache, falling back to the API.
-func (l linkConsenter) user(ctx context.Context, reg *store.Registration) (*discordgo.User, error) {
+func (l linkConsenter) user(ctx context.Context, reg *store.Registration) (*discord.User, error) {
 	if m, err := l.s.State.Member(reg.GuildID, reg.UserID); err == nil && m.User != nil {
 		return m.User, nil
 	}
-	return l.s.User(reg.UserID, discordgo.WithContext(ctx))
+	return l.s.User(reg.UserID, discord.WithContext(ctx))
 }
 
 // Accept binds the address and grants the role, exactly as a correct code

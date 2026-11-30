@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestUserIDFromChannelName(t *testing.T) {
@@ -55,17 +55,17 @@ func TestQuoteNeutralisesCodeFences(t *testing.T) {
 }
 
 func TestCommandPath(t *testing.T) {
-	withSub := discordgo.ApplicationCommandInteractionData{
+	withSub := discord.ApplicationCommandInteractionData{
 		Name: "reg",
-		Options: []*discordgo.ApplicationCommandInteractionDataOption{
-			{Name: "stuck", Type: discordgo.ApplicationCommandOptionSubCommand},
+		Options: []*discord.ApplicationCommandInteractionDataOption{
+			{Name: "stuck", Type: discord.ApplicationCommandOptionSubCommand},
 		},
 	}
 	if got := CommandPath(withSub); got != "reg stuck" {
 		t.Errorf("commandPath = %q, want %q", got, "reg stuck")
 	}
 
-	bare := discordgo.ApplicationCommandInteractionData{Name: "reg"}
+	bare := discord.ApplicationCommandInteractionData{Name: "reg"}
 	if got := CommandPath(bare); got != "reg" {
 		t.Errorf("commandPath without subcommand = %q, want %q", got, "reg")
 	}

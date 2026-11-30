@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -35,15 +35,15 @@ func TestRegisterChannelFate(t *testing.T) {
 		chA = "100"
 		chB = "200"
 	)
-	unverified := &discordgo.Member{Roles: []string{"some-interest-role"}}
-	verified := &discordgo.Member{Roles: []string{bot.HMURoleID}}
+	unverified := &discord.Member{Roles: []string{"some-interest-role"}}
+	verified := &discord.Member{Roles: []string{bot.HMURoleID}}
 	regOn := func(id string) *store.Registration { return &store.Registration{ChannelID: &id} }
 	bothLive := map[string]bool{chA: true, chB: true}
 
 	cases := []struct {
 		name   string
 		reg    *store.Registration
-		member *discordgo.Member
+		member *discord.Member
 		live   map[string]bool
 		want   channelFate
 	}{
@@ -66,7 +66,7 @@ func TestRegisterChannelFate(t *testing.T) {
 // two register channels: the first pass must leave one channel and the second
 // pass must find nothing to do, rather than switching between them forever.
 func TestDuplicateChannelsSettle(t *testing.T) {
-	member := &discordgo.Member{}
+	member := &discord.Member{}
 	live := map[string]bool{"100": true, "200": true}
 	var reg *store.Registration // no open row yet
 

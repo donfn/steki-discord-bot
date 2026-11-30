@@ -3,7 +3,7 @@ package registration
 import (
 	"context"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/config"
@@ -18,14 +18,14 @@ import (
 
 const helpButtonID = "reg:help"
 
-const helpAllow = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages |
-	discordgo.PermissionReadMessageHistory | discordgo.PermissionAttachFiles
+const helpAllow = discord.PermissionViewChannel | discord.PermissionSendMessages |
+	discord.PermissionReadMessageHistory | discord.PermissionAttachFiles
 
 // grantHelp lets the member into the help channel.
-func (h *Handler) grantHelp(ctx context.Context, s *discordgo.Session, userID string) error {
+func (h *Handler) grantHelp(ctx context.Context, s *discord.Session, userID string) error {
 	err := h.Retry(ctx, "help.grant", func() error {
 		return s.ChannelPermissionSet(config.SupportChannelID, userID,
-			discordgo.PermissionOverwriteTypeMember, helpAllow, 0, discordgo.WithContext(ctx))
+			discord.PermissionOverwriteTypeMember, helpAllow, 0, discord.WithContext(ctx))
 	})
 	if err != nil {
 		return err
@@ -35,7 +35,7 @@ func (h *Handler) grantHelp(ctx context.Context, s *discordgo.Session, userID st
 
 // revokeHelp takes the member out of the help channel, if the bot let them
 // in. An overwrite a moderator gave by hand is left alone.
-func (h *Handler) revokeHelp(ctx context.Context, s *discordgo.Session, userID string) {
+func (h *Handler) revokeHelp(ctx context.Context, s *discord.Session, userID string) {
 	has, err := h.st.HasHelpAccess(ctx, userID)
 	if err != nil {
 		h.Log.Warn("help: lookup failed", "user_id", userID, "error", err)
@@ -45,7 +45,7 @@ func (h *Handler) revokeHelp(ctx context.Context, s *discordgo.Session, userID s
 		return
 	}
 	err = h.Retry(ctx, "help.revoke", func() error {
-		return s.ChannelPermissionDelete(config.SupportChannelID, userID, discordgo.WithContext(ctx))
+		return s.ChannelPermissionDelete(config.SupportChannelID, userID, discord.WithContext(ctx))
 	})
 	if err != nil && !dc.IsMissingResource(err) {
 		h.Log.Warn("help: revoke failed", "user_id", userID, "error", err)
@@ -58,7 +58,7 @@ func (h *Handler) revokeHelp(ctx context.Context, s *discordgo.Session, userID s
 
 // sweepHelp revokes access left behind by any path that closed a
 // registration without going through revokeHelp.
-func (h *Handler) sweepHelp(ctx context.Context, s *discordgo.Session) {
+func (h *Handler) sweepHelp(ctx context.Context, s *discord.Session) {
 	stale, err := h.st.StaleHelpAccess(ctx)
 	if err != nil {
 		h.Log.Warn("help: sweep failed", "error", err)
@@ -74,7 +74,7 @@ func (h *Handler) sweepHelp(ctx context.Context, s *discordgo.Session) {
 
 // onHelpButton lets the member into the help channel and tells them where to
 // go.
-func (h *Handler) onHelpButton(s *discordgo.Session, i *discordgo.InteractionCreate, reg *store.Registration) {
+func (h *Handler) onHelpButton(s *discord.Session, i *discord.InteractionCreate, reg *store.Registration) {
 	ctx, cancel := h.Ctx()
 	defer cancel()
 

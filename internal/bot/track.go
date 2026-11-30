@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/analytics"
 )
@@ -21,7 +21,7 @@ func (h *Core) Track(event string, props map[string]any) {
 }
 
 // messageProps describes a message without quoting it.
-func MessageProps(m *discordgo.Message) map[string]any {
+func MessageProps(m *discord.Message) map[string]any {
 	types := make([]string, 0, len(m.Attachments))
 	for _, a := range m.Attachments {
 		types = append(types, a.ContentType)
@@ -41,20 +41,20 @@ func MessageProps(m *discordgo.Message) map[string]any {
 }
 
 // interactionProps describes a slash command, button or form submission.
-func InteractionProps(i *discordgo.InteractionCreate) map[string]any {
+func InteractionProps(i *discord.InteractionCreate) map[string]any {
 	props := map[string]any{
 		"guild_id":   i.GuildID,
 		"channel_id": i.ChannelID,
 		"kind":       i.Type.String(),
 	}
 	switch i.Type {
-	case discordgo.InteractionApplicationCommand:
+	case discord.InteractionApplicationCommand:
 		props["command"] = CommandPath(i.ApplicationCommandData())
-	case discordgo.InteractionMessageComponent:
+	case discord.InteractionMessageComponent:
 		props["custom_id"] = WidgetName(i.MessageComponentData().CustomID)
-	case discordgo.InteractionModalSubmit:
+	case discord.InteractionModalSubmit:
 		// The upload form's data is not decodable; its id is still on the wire.
-		if d, ok := i.Data.(discordgo.ModalSubmitInteractionData); ok {
+		if d, ok := i.Data.(discord.ModalSubmitInteractionData); ok {
 			props["custom_id"] = WidgetName(d.CustomID)
 		}
 	}

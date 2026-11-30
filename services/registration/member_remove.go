@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -16,7 +16,7 @@ import (
 // The channel is found through the registration row rather than by scanning
 // every channel in the guild, which is both cheaper and correct when the
 // channel sits in an overflow category.
-func (h *Handler) onMemberRemove(s *discordgo.Session, m *discordgo.GuildMemberRemove) {
+func (h *Handler) onMemberRemove(s *discord.Session, m *discord.GuildMemberRemove) {
 	if m.User == nil || !h.InHomeGuild(m.GuildID) {
 		return
 	}

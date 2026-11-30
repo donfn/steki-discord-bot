@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -226,11 +226,11 @@ func TestReconcileReportsWhyItStopped(t *testing.T) {
 }
 
 // commandReply runs a command handler and returns what it told the moderator.
-func commandReply(t *testing.T, hn *harness, run func(*discordgo.InteractionCreate)) string {
+func commandReply(t *testing.T, hn *harness, run func(*discord.InteractionCreate)) string {
 	t.Helper()
-	i := &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
+	i := &discord.InteractionCreate{Interaction: &discord.Interaction{
 		AppID: "app", Token: "tok", GuildID: testGuild,
-		Member: &discordgo.Member{User: &discordgo.User{ID: "mod1"}},
+		Member: &discord.Member{User: &discord.User{ID: "mod1"}},
 	}}
 	before := len(hn.fd.bodies["PATCH /webhooks/app/tok/messages/@original"])
 	run(i)
@@ -251,7 +251,7 @@ func TestRegReconcileCommandAnswersAndLeavesATrail(t *testing.T) {
 	hn := newHarness(t)
 	hn.fd.addMember("100", time.Now().Add(-time.Hour))
 
-	reply := commandReply(t, hn, func(i *discordgo.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
+	reply := commandReply(t, hn, func(i *discord.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
 	if !strings.Contains(reply, "Ο συγχρονισμός τελείωσε") || !strings.Contains(reply, "Κανάλια εγγραφής που φτιάχτηκαν: 1") {
 		t.Errorf("the reply does not say what was done:\n%s", reply)
 	}
@@ -271,7 +271,7 @@ func TestRegReconcileCommandAnswersAndLeavesATrail(t *testing.T) {
 
 	// Asked again with nothing left to do, it says so and stays quiet in the log.
 	posts := hn.fd.count("POST /channels/*/messages")
-	reply = commandReply(t, hn, func(i *discordgo.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
+	reply = commandReply(t, hn, func(i *discord.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
 	if !strings.Contains(reply, "ήδη σωστά") {
 		t.Errorf("a second run should find everything in order:\n%s", reply)
 	}
@@ -285,7 +285,7 @@ func TestRegReconcileCommandSaysWhenItIsAlreadyRunning(t *testing.T) {
 	end, _ := hn.h.Jobs.Begin("reconcile")
 	defer end()
 
-	reply := commandReply(t, hn, func(i *discordgo.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
+	reply := commandReply(t, hn, func(i *discord.InteractionCreate) { hn.h.cmdRegReconcile(hn.s, i, nil) })
 	if !strings.Contains(reply, "τρέχει ήδη") {
 		t.Errorf("reply = %q, want it to say the job is running", reply)
 	}

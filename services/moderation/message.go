@@ -1,7 +1,7 @@
 package moderation
 
 import (
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/rpc"
@@ -14,7 +14,7 @@ import (
 // links, the same message across channels, invites to
 // other servers, and the media guard. A removed invite still counts towards
 // the media guard, since it is a link.
-func (h *Handler) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
+func (h *Handler) onMessage(s *discord.Session, m *discord.MessageCreate) {
 	if m.Author == nil || m.GuildID == "" {
 		return
 	}

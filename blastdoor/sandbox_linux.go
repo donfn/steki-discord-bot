@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -22,8 +20,14 @@ const (
 	sandboxFailedExit = 125
 )
 
-// The filter's return values, from linux/seccomp.h.
+// Constants from linux/prctl.h and linux/seccomp.h.
 const (
+	prSetDumpable   uintptr = 0x4
+	prSetSeccomp    uintptr = 0x16
+	prSetNoNewPrivs uintptr = 0x26
+
+	seccompModeFilter uintptr = 0x2
+
 	seccompRetKillProcess = 0x80000000
 	seccompRetErrno       = 0x00050000
 	seccompRetAllow       = 0x7fff0000
@@ -39,9 +43,17 @@ const (
 // and other processes cannot be reached. The rest is kernel surface these tools
 // have no use for.
 var deniedSyscalls = []uintptr{
-	unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_IO_URING_SETUP,
-	unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_GETFD,
-	unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD, unix.SYS_UNSHARE, unix.SYS_SETNS,
+	sysSocket, sysSocketpair, sysIOUringSetup,
+	sysPtrace, sysProcessVMReadv, sysProcessVMWritev, sysPidfdGetfd,
+	sysBPF, sysPerfEventOpen, sysUserfaultfd, sysUnshare, sysSetns,
+}
+
+func prctl(option, arg2, arg3, arg4, arg5 uintptr) error {
+	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, option, arg2, arg3, arg4, arg5, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // init turns this process into the sandbox when started for that. It runs
@@ -99,13 +111,13 @@ func sandboxProbe() error {
 	if err := installFilter(); err != nil {
 		return err
 	}
-	for _, family := range []int{unix.AF_INET, unix.AF_INET6, unix.AF_UNIX} {
-		fd, err := unix.Socket(family, unix.SOCK_STREAM, 0)
+	for _, family := range []int{syscall.AF_INET, syscall.AF_INET6, syscall.AF_UNIX} {
+		fd, err := syscall.Socket(family, syscall.SOCK_STREAM, 0)
 		if err == nil {
-			unix.Close(fd)
+			syscall.Close(fd)
 			return fmt.Errorf("opened a socket of family %d", family)
 		}
-		if !errors.Is(err, unix.EPERM) {
+		if !errors.Is(err, syscall.EPERM) {
 			return fmt.Errorf("socket of family %d: %w, not refused by the filter", family, err)
 		}
 	}
@@ -116,23 +128,16 @@ func sandboxProbe() error {
 // to exec. Other threads of this short-lived process end at the exec.
 func installFilter() error {
 	runtime.LockOSThread()
-	var arch uint32
-	switch runtime.GOARCH {
-	case "amd64":
-		arch = unix.AUDIT_ARCH_X86_64
-	case "arm64":
-		arch = unix.AUDIT_ARCH_AARCH64
-	default:
-		return errors.New("no filter for " + runtime.GOARCH)
-	}
-	filter := seccompProgram(arch)
-	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+	filter := seccompProgram(auditArch)
+	prog := syscall.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+	if err := prctl(prSetNoNewPrivs, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
 	}
-	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0); err != nil {
+	if err := prctl(prSetSeccomp, seccompModeFilter, uintptr(unsafe.Pointer(&prog)), 0, 0); err != nil {
 		return fmt.Errorf("seccomp: %w", err)
 	}
+	runtime.KeepAlive(filter)
+	runtime.KeepAlive(&prog)
 	return nil
 }
 
@@ -140,18 +145,18 @@ func installFilter() error {
 // numbers, such as 32-bit calls on amd64, refuses deniedSyscalls and allows the
 // rest. seccomp_data holds the syscall number at offset 0 and the architecture
 // at offset 4.
-func seccompProgram(arch uint32) []unix.SockFilter {
-	stmt := func(code uint16, k uint32) unix.SockFilter { return unix.SockFilter{Code: code, K: k} }
-	jump := func(code uint16, k uint32, jt, jf uint8) unix.SockFilter {
-		return unix.SockFilter{Code: code, Jt: jt, Jf: jf, K: k}
+func seccompProgram(arch uint32) []syscall.SockFilter {
+	stmt := func(code uint16, k uint32) syscall.SockFilter { return syscall.SockFilter{Code: code, K: k} }
+	jump := func(code uint16, k uint32, jt, jf uint8) syscall.SockFilter {
+		return syscall.SockFilter{Code: code, Jt: jt, Jf: jf, K: k}
 	}
 	const (
-		load = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
-		ret  = unix.BPF_RET | unix.BPF_K
-		jeq  = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
-		jge  = unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K
+		load = syscall.BPF_LD | syscall.BPF_W | syscall.BPF_ABS
+		ret  = syscall.BPF_RET | syscall.BPF_K
+		jeq  = syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K
+		jge  = syscall.BPF_JMP | syscall.BPF_JGE | syscall.BPF_K
 	)
-	prog := []unix.SockFilter{
+	prog := []syscall.SockFilter{
 		stmt(load, 4),
 		jump(jeq, arch, 1, 0),
 		stmt(ret, seccompRetKillProcess),
@@ -160,7 +165,7 @@ func seccompProgram(arch uint32) []unix.SockFilter {
 		stmt(ret, seccompRetKillProcess),
 	}
 	for _, nr := range deniedSyscalls {
-		prog = append(prog, jump(jeq, uint32(nr), 0, 1), stmt(ret, seccompRetErrno|uint32(unix.EPERM)))
+		prog = append(prog, jump(jeq, uint32(nr), 0, 1), stmt(ret, seccompRetErrno|uint32(syscall.EPERM)))
 	}
 	return append(prog, stmt(ret, seccompRetAllow))
 }
@@ -169,5 +174,5 @@ func seccompProgram(arch uint32) []unix.SockFilter {
 // same user, so without this one could open /proc/<server>/mem and carry on
 // with the server's network access.
 func HardenProcess() error {
-	return unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+	return prctl(prSetDumpable, 0, 0, 0, 0)
 }

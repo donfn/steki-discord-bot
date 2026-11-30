@@ -3,7 +3,7 @@ package moderation
 import (
 	"strings"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -15,7 +15,7 @@ var inviteRegex = moderation.InviteRegex
 // screenInvites deletes invites to other servers, a common lure from hijacked
 // accounts. Moderators may post any invite; anyone may post one to Steki.
 // It reports whether the message was removed.
-func (h *Handler) screenInvites(s *discordgo.Session, m *discordgo.Message) bool {
+func (h *Handler) screenInvites(s *discord.Session, m *discord.Message) bool {
 	text := moderation.Text(m)
 	matches := inviteRegex.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
@@ -35,7 +35,7 @@ func (h *Handler) screenInvites(s *discordgo.Session, m *discordgo.Message) bool
 	ctx, cancel := h.Ctx()
 	defer cancel()
 	err := h.Retry(ctx, "message.delete", func() error {
-		return s.ChannelMessageDelete(m.ChannelID, m.ID, discordgo.WithContext(ctx))
+		return s.ChannelMessageDelete(m.ChannelID, m.ID, discord.WithContext(ctx))
 	})
 	if err != nil && !dc.IsMissingResource(err) {
 		h.Log.Warn("invite: delete failed", "message_id", m.ID, "error", err)
@@ -56,7 +56,7 @@ func (h *Handler) screenInvites(s *discordgo.Session, m *discordgo.Message) bool
 // isHomeInvite reports whether an invite opens the Steki guild. Results are
 // cached per code. A lookup that fails for a reason other than an unknown
 // invite is treated as Steki's, so a Discord outage never deletes messages.
-func (h *Handler) isHomeInvite(s *discordgo.Session, host, code string) bool {
+func (h *Handler) isHomeInvite(s *discord.Session, host, code string) bool {
 	if host == "discord.me" || host == "dsc.gg" {
 		return false
 	}

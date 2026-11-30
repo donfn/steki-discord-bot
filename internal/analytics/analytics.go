@@ -13,10 +13,16 @@
 package analytics
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
-
-	"github.com/posthog/posthog-go"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
 )
 
 // anonymous is the distinct ID of every event. It identifies nobody.
@@ -40,12 +46,35 @@ const maxLabel = 64
 const (
 	maxQueuedEvents  = 1000
 	maxQueuedBatches = 20
+	batchSize        = maxQueuedEvents / maxQueuedBatches
+	flushInterval    = 5 * time.Second
+	requestTimeout   = 10 * time.Second
 )
+
+type captureEvent struct {
+	Event      string         `json:"event"`
+	DistinctID string         `json:"distinct_id"`
+	Timestamp  time.Time      `json:"timestamp"`
+	Properties map[string]any `json:"properties"`
+}
+
+type batchPayload struct {
+	APIKey string         `json:"api_key"`
+	Batch  []captureEvent `json:"batch"`
+}
 
 // Client forwards events to PostHog. The zero value and nil are valid and
 // drop everything, so callers never check whether analytics is configured.
 type Client struct {
-	ph posthog.Client
+	apiKey   string
+	endpoint string
+	http     *http.Client
+	log      *slog.Logger
+
+	events    chan captureEvent
+	quit      chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // New returns a client for the PostHog project with the given key, or nil
@@ -55,41 +84,55 @@ func New(key, host string, logger *slog.Logger) (*Client, error) {
 	if key == "" {
 		return nil, nil
 	}
-	noGeo := true
-	ph, err := posthog.NewWithConfig(key, posthog.Config{
-		Endpoint: host,
-		Logger:   slogLogger{logger},
-		// Every request reaches PostHog from this server, so its location
-		// says nothing about the member.
-		DisableGeoIP: &noGeo,
-		// Analytics is best effort. Left alone the library buffers up to
-		// 10,000 events and 1,000 batches while PostHog is unreachable, tens
-		// of megabytes in a process whose heap is held to 24 MiB; with these
-		// limits an outage costs a few thousand events at most, and Capture
-		// never blocks.
-		MaxQueueSize:        maxQueuedEvents,
-		MaxEnqueuedRequests: maxQueuedBatches,
-	})
-	if err != nil {
-		return nil, err
+	return newClient(key, host, logger, &http.Client{Timeout: requestTimeout}), nil
+}
+
+func newClient(key, host string, logger *slog.Logger, httpClient *http.Client) *Client {
+	if host == "" {
+		host = "https://us.i.posthog.com"
 	}
-	return &Client{ph: ph}, nil
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	c := &Client{
+		apiKey:   key,
+		endpoint: strings.TrimRight(host, "/") + "/batch/",
+		http:     httpClient,
+		log:      logger,
+		events:   make(chan captureEvent, maxQueuedEvents),
+		quit:     make(chan struct{}),
+		done:     make(chan struct{}),
+	}
+	go c.loop()
+	return c
 }
 
 // Capture records one event. props are filtered: see the package comment.
 func (c *Client) Capture(event string, props map[string]any) {
-	if c == nil || c.ph == nil {
+	if c == nil || c.events == nil {
 		return
 	}
-	p := posthog.NewProperties()
+	p := make(map[string]any, len(props)+2)
 	for k, v := range props {
 		if v, ok := clean(k, v); ok {
-			p.Set(k, v)
+			p[k] = v
 		}
 	}
+	// Every request reaches PostHog from this server, so its location says
+	// nothing about the member.
+	p["$geoip_disable"] = true
 	// No person profile: the event counts, but PostHog creates no person.
-	p.Set("$process_person_profile", false)
-	_ = c.ph.Enqueue(posthog.Capture{DistinctId: anonymous, Event: event, Properties: p})
+	p["$process_person_profile"] = false
+
+	select {
+	case c.events <- captureEvent{
+		Event:      event,
+		DistinctID: anonymous,
+		Timestamp:  time.Now().UTC(),
+		Properties: p,
+	}:
+	default:
+	}
 }
 
 // clean returns v if it may be sent as property k.
@@ -117,24 +160,103 @@ func clean(k string, v any) (any, bool) {
 // Close flushes the queued events. It blocks until they are sent or the
 // client gives up.
 func (c *Client) Close() {
-	if c == nil || c.ph == nil {
+	if c == nil || c.quit == nil {
 		return
 	}
-	_ = c.ph.Close()
+	c.closeOnce.Do(func() { close(c.quit) })
+	<-c.done
 }
 
-// slogLogger routes the PostHog library's own messages into the bot's log.
-type slogLogger struct{ l *slog.Logger }
+func (c *Client) loop() {
+	defer close(c.done)
 
-func (s slogLogger) Debugf(format string, args ...any) {
-	s.l.Debug("posthog: " + fmt.Sprintf(format, args...))
+	ticker := time.NewTicker(flushInterval)
+	defer ticker.Stop()
+
+	var pending []captureEvent
+	var failed [][]captureEvent
+
+	flush := func(final bool) {
+		if len(pending) > 0 {
+			for len(pending) > 0 {
+				n := min(len(pending), batchSize)
+				chunk := pending[:n]
+				pending = pending[n:]
+				if len(failed) >= maxQueuedBatches {
+					failed = failed[1:]
+				}
+				failed = append(failed, chunk)
+			}
+		}
+		for len(failed) > 0 {
+			if err := c.sendBatch(failed[0]); err != nil {
+				c.log.Warn("posthog: batch send failed", "error", err, "events", len(failed[0]))
+				if final {
+					return
+				}
+				return
+			}
+			failed = failed[1:]
+		}
+	}
+
+	for {
+		select {
+		case ev := <-c.events:
+			pending = append(pending, ev)
+			if len(pending) >= batchSize {
+				flush(false)
+			}
+		case <-ticker.C:
+			flush(false)
+		case <-c.quit:
+			for {
+				select {
+				case ev := <-c.events:
+					pending = append(pending, ev)
+				default:
+					flush(true)
+					return
+				}
+			}
+		}
+	}
 }
-func (s slogLogger) Logf(format string, args ...any) {
-	s.l.Debug("posthog: " + fmt.Sprintf(format, args...))
-}
-func (s slogLogger) Warnf(format string, args ...any) {
-	s.l.Warn("posthog: " + fmt.Sprintf(format, args...))
-}
-func (s slogLogger) Errorf(format string, args ...any) {
-	s.l.Error("posthog: " + fmt.Sprintf(format, args...))
+
+func (c *Client) sendBatch(batch []captureEvent) error {
+	raw, err := json.Marshal(batchPayload{
+		APIKey: c.apiKey,
+		Batch:  batch,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal batch: %w", err)
+	}
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(raw); err != nil {
+		return fmt.Errorf("gzip batch: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("close gzip: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, c.endpoint, &buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }

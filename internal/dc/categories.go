@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 // Discord's hard limits. Hitting the first of these with no overflow handling
@@ -62,8 +62,8 @@ func NewPlacer(baseCategoryID string, logger *slog.Logger) *Placer {
 
 // Create makes a registration channel and returns it with the category it
 // landed in. data.ParentID is overwritten.
-func (p *Placer) Create(ctx context.Context, s *discordgo.Session, guildID string,
-	data discordgo.GuildChannelCreateData) (*discordgo.Channel, string, error) {
+func (p *Placer) Create(ctx context.Context, s *discord.Session, guildID string,
+	data discord.GuildChannelCreateData) (*discord.Channel, string, error) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -100,7 +100,7 @@ func (p *Placer) Create(ctx context.Context, s *discordgo.Session, guildID strin
 }
 
 // Occupancies reports usage for the base category and every overflow category.
-func (p *Placer) Occupancies(ctx context.Context, s *discordgo.Session, guildID string) ([]Occupancy, error) {
+func (p *Placer) Occupancies(ctx context.Context, s *discord.Session, guildID string) ([]Occupancy, error) {
 	channels, err := GuildChannels(ctx, s, p.log, guildID)
 	if err != nil {
 		return nil, err
@@ -119,13 +119,13 @@ func (p *Placer) Occupancies(ctx context.Context, s *discordgo.Session, guildID 
 	return out, nil
 }
 
-func (p *Placer) createChannel(ctx context.Context, s *discordgo.Session, guildID, categoryID string,
-	data discordgo.GuildChannelCreateData) (*discordgo.Channel, error) {
+func (p *Placer) createChannel(ctx context.Context, s *discord.Session, guildID, categoryID string,
+	data discord.GuildChannelCreateData) (*discord.Channel, error) {
 
 	data.ParentID = categoryID
-	var created *discordgo.Channel
+	var created *discord.Channel
 	err := Do(ctx, p.log, "channel.create", func() error {
-		ch, cerr := s.GuildChannelCreateComplex(guildID, data, discordgo.WithContext(ctx))
+		ch, cerr := s.GuildChannelCreateComplex(guildID, data, discord.WithContext(ctx))
 		if cerr != nil {
 			return cerr
 		}
@@ -141,8 +141,8 @@ func (p *Placer) createChannel(ctx context.Context, s *discordgo.Session, guildI
 
 // pickCategory returns the first register category with a free slot, creating
 // an overflow category when they are all full.
-func (p *Placer) pickCategory(ctx context.Context, s *discordgo.Session, guildID string,
-	channels []*discordgo.Channel) (string, error) {
+func (p *Placer) pickCategory(ctx context.Context, s *discord.Session, guildID string,
+	channels []*discord.Channel) (string, error) {
 
 	counts := childCounts(channels)
 	for _, c := range registerCategories(channels, p.baseCategoryID) {
@@ -155,10 +155,10 @@ func (p *Placer) pickCategory(ctx context.Context, s *discordgo.Session, guildID
 
 // createOverflow provisions the next register-overflow-N category, copying the
 // base category's permission overwrites so visibility rules are identical.
-func (p *Placer) createOverflow(ctx context.Context, s *discordgo.Session, guildID string,
-	channels []*discordgo.Channel) (string, error) {
+func (p *Placer) createOverflow(ctx context.Context, s *discord.Session, guildID string,
+	channels []*discord.Channel) (string, error) {
 
-	var overwrites []*discordgo.PermissionOverwrite
+	var overwrites []*discord.PermissionOverwrite
 	for _, c := range channels {
 		if c.ID == p.baseCategoryID {
 			overwrites = c.PermissionOverwrites
@@ -167,13 +167,13 @@ func (p *Placer) createOverflow(ctx context.Context, s *discordgo.Session, guild
 	}
 
 	name := fmt.Sprintf("%s%d", overflowPrefix, nextOverflowIndex(channels))
-	var created *discordgo.Channel
+	var created *discord.Channel
 	err := Do(ctx, p.log, "category.create", func() error {
-		ch, cerr := s.GuildChannelCreateComplex(guildID, discordgo.GuildChannelCreateData{
+		ch, cerr := s.GuildChannelCreateComplex(guildID, discord.GuildChannelCreateData{
 			Name:                 name,
-			Type:                 discordgo.ChannelTypeGuildCategory,
+			Type:                 discord.ChannelTypeGuildCategory,
 			PermissionOverwrites: overwrites,
-		}, discordgo.WithContext(ctx))
+		}, discord.WithContext(ctx))
 		if cerr != nil {
 			return cerr
 		}
@@ -191,8 +191,8 @@ func (p *Placer) createOverflow(ctx context.Context, s *discordgo.Session, guild
 
 // GuildChannels returns a snapshot of the guild's channels, preferring the
 // gateway state cache and falling back to the REST API.
-func GuildChannels(ctx context.Context, s *discordgo.Session, log *slog.Logger,
-	guildID string) ([]*discordgo.Channel, error) {
+func GuildChannels(ctx context.Context, s *discord.Session, log *slog.Logger,
+	guildID string) ([]*discord.Channel, error) {
 
 	if g, err := s.State.Guild(guildID); err == nil {
 		// Copy under the state lock: the gateway goroutine mutates this slice.
@@ -204,9 +204,9 @@ func GuildChannels(ctx context.Context, s *discordgo.Session, log *slog.Logger,
 		}
 	}
 
-	var channels []*discordgo.Channel
+	var channels []*discord.Channel
 	err := Do(ctx, log, "guild.channels", func() error {
-		cs, cerr := s.GuildChannels(guildID, discordgo.WithContext(ctx))
+		cs, cerr := s.GuildChannels(guildID, discord.WithContext(ctx))
 		if cerr != nil {
 			return cerr
 		}
@@ -218,7 +218,7 @@ func GuildChannels(ctx context.Context, s *discordgo.Session, log *slog.Logger,
 
 // cache records a channel this process just created, so the next placement
 // counts it even before the gateway's CHANNEL_CREATE arrives.
-func cache(s *discordgo.Session, ch *discordgo.Channel) {
+func cache(s *discord.Session, ch *discord.Channel) {
 	if s.StateEnabled && ch != nil {
 		_ = s.State.ChannelAdd(ch)
 	}
@@ -231,12 +231,12 @@ func isCategoryFull(err error) bool {
 
 // registerCategories returns the base category followed by overflow categories
 // in numeric order, so channels fill predictably.
-func registerCategories(channels []*discordgo.Channel, baseCategoryID string) []*discordgo.Channel {
-	var base *discordgo.Channel
-	var overflow []*discordgo.Channel
+func registerCategories(channels []*discord.Channel, baseCategoryID string) []*discord.Channel {
+	var base *discord.Channel
+	var overflow []*discord.Channel
 
 	for _, c := range channels {
-		if c.Type != discordgo.ChannelTypeGuildCategory {
+		if c.Type != discord.ChannelTypeGuildCategory {
 			continue
 		}
 		if c.ID == baseCategoryID {
@@ -254,7 +254,7 @@ func registerCategories(channels []*discordgo.Channel, baseCategoryID string) []
 		return a < b
 	})
 
-	out := make([]*discordgo.Channel, 0, len(overflow)+1)
+	out := make([]*discord.Channel, 0, len(overflow)+1)
 	if base != nil {
 		out = append(out, base)
 	}
@@ -263,10 +263,10 @@ func registerCategories(channels []*discordgo.Channel, baseCategoryID string) []
 
 // nextOverflowIndex returns the first unused overflow number. Numbering starts
 // at 2, the base category being implicitly number 1.
-func nextOverflowIndex(channels []*discordgo.Channel) int {
+func nextOverflowIndex(channels []*discord.Channel) int {
 	next := 2
 	for _, c := range channels {
-		if c.Type != discordgo.ChannelTypeGuildCategory {
+		if c.Type != discord.ChannelTypeGuildCategory {
 			continue
 		}
 		if n, ok := overflowIndex(c.Name); ok && n >= next {
@@ -287,7 +287,7 @@ func overflowIndex(name string) (int, bool) {
 	return n, true
 }
 
-func childCounts(channels []*discordgo.Channel) map[string]int {
+func childCounts(channels []*discord.Channel) map[string]int {
 	counts := map[string]int{}
 	for _, c := range channels {
 		if c.ParentID != "" {

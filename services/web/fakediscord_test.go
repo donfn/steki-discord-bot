@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/config"
 	"steki-bot/internal/store"
@@ -49,7 +49,7 @@ func newFakeDiscord(t *testing.T) *fakeDiscord {
 	}
 	// The category register channels are made in.
 	f.channels[config.RegisterCategoryID] = map[string]any{
-		"id": config.RegisterCategoryID, "type": int(discordgo.ChannelTypeGuildCategory),
+		"id": config.RegisterCategoryID, "type": int(discord.ChannelTypeGuildCategory),
 		"guild_id": testGuild, "name": "REGISTER",
 	}
 	return f
@@ -99,7 +99,7 @@ func (f *fakeDiscord) addBot(id string) {
 func (f *fakeDiscord) addChannel(name string) string {
 	id := f.oldID()
 	f.channels[id] = map[string]any{
-		"id": id, "type": int(discordgo.ChannelTypeGuildText), "guild_id": testGuild,
+		"id": id, "type": int(discord.ChannelTypeGuildText), "guild_id": testGuild,
 		"name": name, "parent_id": config.RegisterCategoryID,
 	}
 	return id
@@ -212,7 +212,7 @@ func (f *fakeDiscord) RoundTrip(r *http.Request) (*http.Response, error) {
 		return reply(200, map[string]any{"id": f.newID(), "channel_id": parts[1]})
 
 	case key == "POST /users/@me/channels":
-		return reply(200, map[string]any{"id": f.newID(), "type": int(discordgo.ChannelTypeDM)})
+		return reply(200, map[string]any{"id": f.newID(), "type": int(discord.ChannelTypeDM)})
 
 	case len(parts) == 5 && parts[0] == "webhooks" && parts[3] == "messages" && r.Method == http.MethodPatch:
 		return reply(200, map[string]any{"id": "1", "channel_id": "1"})
@@ -231,7 +231,7 @@ func (f *fakeDiscord) RoundTrip(r *http.Request) (*http.Response, error) {
 type harness struct {
 	t  *testing.T
 	h  *Handler
-	s  *discordgo.Session
+	s  *discord.Session
 	st *store.Library
 	fd *fakeDiscord
 }
@@ -240,7 +240,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	st := store.OpenTestLibrary(t)
 	fd := newFakeDiscord(t)
-	s, err := discordgo.New("Bot test")
+	s, err := discord.New("Bot test")
 	if err != nil {
 		t.Fatal(err)
 	}

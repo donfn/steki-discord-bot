@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -45,7 +45,7 @@ func cleanEmailInput(input string) string {
 // ownRegistration returns the open registration of the channel the
 // interaction came from, when it belongs to the member who sent it. Anyone
 // else gets an ephemeral explanation and nil.
-func (h *Handler) ownRegistration(s *discordgo.Session, i *discordgo.InteractionCreate) *store.Registration {
+func (h *Handler) ownRegistration(s *discord.Session, i *discord.InteractionCreate) *store.Registration {
 	user := bot.InteractionUser(i)
 	if user == nil || !h.InHomeGuild(i.GuildID) {
 		return nil
@@ -70,7 +70,7 @@ func (h *Handler) ownRegistration(s *discordgo.Session, i *discordgo.Interaction
 }
 
 // onComponent handles the register channel buttons.
-func (h *Handler) onComponent(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onComponent(s *discord.Session, i *discord.InteractionCreate) {
 	switch i.MessageComponentData().CustomID {
 	case emailButtonID:
 		if h.ownRegistration(s, i) == nil {
@@ -88,8 +88,8 @@ func (h *Handler) onComponent(s *discordgo.Session, i *discordgo.InteractionCrea
 		}
 		// The restart purges the channel, this message included, so the
 		// click is acknowledged without a reply.
-		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseDeferredMessageUpdate,
+		if err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+			Type: discord.InteractionResponseDeferredMessageUpdate,
 		}); err != nil {
 			h.Log.Warn("acknowledge restart failed", "error", err)
 		}
@@ -100,17 +100,17 @@ func (h *Handler) onComponent(s *discordgo.Session, i *discordgo.InteractionCrea
 }
 
 // openEmailForm shows the native Discord form for the address.
-func (h *Handler) openEmailForm(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseModal,
-		Data: &discordgo.InteractionResponseData{
+func (h *Handler) openEmailForm(s *discord.Session, i *discord.InteractionCreate) {
+	err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseModal,
+		Data: &discord.InteractionResponseData{
 			CustomID: emailFormID,
 			Title:    "Εγγραφή στο Steki",
-			Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-				discordgo.TextInput{
+			Components: []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+				discord.TextInput{
 					CustomID:    emailInputID,
 					Label:       "Το ακαδημαϊκό σου email",
-					Style:       discordgo.TextInputShort,
+					Style:       discord.TextInputShort,
 					Placeholder: "thXXXXX@edu.hmu.gr",
 					Required:    true,
 					MinLength:   6,
@@ -126,7 +126,7 @@ func (h *Handler) openEmailForm(s *discordgo.Session, i *discordgo.InteractionCr
 
 // onEmailSubmit shows the cleaned-up address on the card, sends the email,
 // and redraws the card with the outcome.
-func (h *Handler) onEmailSubmit(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onEmailSubmit(s *discord.Session, i *discord.InteractionCreate) {
 	data := i.ModalSubmitData()
 	if data.CustomID != emailFormID {
 		return
@@ -140,11 +140,11 @@ func (h *Handler) onEmailSubmit(s *discordgo.Session, i *discordgo.InteractionCr
 
 	// Redraw the card at once with the address echoed back, then again once
 	// the email has gone out. A form opened from a message may update it.
-	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{
+	err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseUpdateMessage,
+		Data: &discord.InteractionResponseData{
 			Components: card{userID: user.ID, state: cardSending, email: cleanEmailInput(raw)}.components(),
-			Flags:      discordgo.MessageFlagsIsComponentsV2,
+			Flags:      discord.MessageFlagsIsComponentsV2,
 		},
 	})
 	if err != nil {
@@ -173,14 +173,14 @@ func (h *Handler) onEmailSubmit(s *discordgo.Session, i *discordgo.InteractionCr
 }
 
 // modalValue finds a text input's value among a submitted form's rows.
-func modalValue(rows []discordgo.MessageComponent, id string) string {
+func modalValue(rows []discord.MessageComponent, id string) string {
 	for _, row := range rows {
-		r, ok := row.(*discordgo.ActionsRow)
+		r, ok := row.(*discord.ActionsRow)
 		if !ok {
 			continue
 		}
 		for _, c := range r.Components {
-			if in, ok := c.(*discordgo.TextInput); ok && in.CustomID == id {
+			if in, ok := c.(*discord.TextInput); ok && in.CustomID == id {
 				return in.Value
 			}
 		}

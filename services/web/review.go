@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/config"
@@ -39,28 +39,28 @@ const (
 var reviewMu sync.Mutex
 
 // reviewCard is the log-channel message for one held file.
-func reviewCard(m *store.Material, imageURL string) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	e := &discordgo.MessageEmbed{
+func reviewCard(m *store.Material, imageURL string) (*discord.MessageEmbed, []discord.MessageComponent) {
+	e := &discord.MessageEmbed{
 		Title:       "🖼️ Εικόνα για έλεγχο",
 		Description: "Δεν έχει ανέβει στο bucket και δεν φαίνεται στη σελίδα υλικού μέχρι να αποφασίσει κάποιος admin.",
 		Color:       0xE67E22,
-		Fields: []*discordgo.MessageEmbedField{
+		Fields: []*discord.MessageEmbedField{
 			{Name: "Γιατί", Value: orDash(derefStr(m.ScreenNote))},
 			{Name: "Μέλος", Value: "<@" + m.UploaderID + ">", Inline: true},
 			{Name: "Κανάλι", Value: "<#" + m.ChannelID + ">", Inline: true},
 			{Name: "Μήνυμα", Value: fmt.Sprintf("[άνοιγμα](https://discord.com/channels/%s/%s/%s)", m.GuildID, m.ChannelID, m.MessageID), Inline: true},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: m.Filename},
+		Footer: &discord.MessageEmbedFooter{Text: m.Filename},
 	}
 	if m.Caption != "" {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Κείμενο", Value: bot.TruncateRunes(m.Caption, 300)})
+		e.Fields = append(e.Fields, &discord.MessageEmbedField{Name: "Κείμενο", Value: bot.TruncateRunes(m.Caption, 300)})
 	}
 	if imageURL != "" {
-		e.Image = &discordgo.MessageEmbedImage{URL: imageURL}
+		e.Image = &discord.MessageEmbedImage{URL: imageURL}
 	}
-	return e, []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: "Έγκριση και ανέβασμα", Style: discordgo.SuccessButton, CustomID: reviewApprovePrefix + m.AttachmentID},
-		discordgo.Button{Label: "Απόρριψη", Style: discordgo.DangerButton, CustomID: reviewRejectPrefix + m.AttachmentID},
+	return e, []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{Label: "Έγκριση και ανέβασμα", Style: discord.SuccessButton, CustomID: reviewApprovePrefix + m.AttachmentID},
+		discord.Button{Label: "Απόρριψη", Style: discord.DangerButton, CustomID: reviewRejectPrefix + m.AttachmentID},
 	}}}
 }
 
@@ -81,7 +81,7 @@ func orDash(s string) string {
 // courseChannelIDs lists the course channels, the only ones whose images the
 // content check looks at: memes in the general channels are none of its
 // business.
-func (h *Handler) courseChannelIDs(ctx context.Context, s *discordgo.Session) ([]string, error) {
+func (h *Handler) courseChannelIDs(ctx context.Context, s *discord.Session) ([]string, error) {
 	channels, err := dc.GuildChannels(ctx, s, h.Log, h.GuildID())
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func (h *Handler) courseChannelIDs(ctx context.Context, s *discordgo.Session) ([
 // announceReviews posts a card for every held file that has none and returns
 // how many it posted. A file being held starts it; a card that failed to post,
 // or one lost to a restart, waits for /materials cards.
-func (h *Handler) announceReviews(s *discordgo.Session) (posted int) {
+func (h *Handler) announceReviews(s *discord.Session) (posted int) {
 	if h.mat == nil || !h.mat.Vision() {
 		return 0
 	}
@@ -115,7 +115,7 @@ func (h *Handler) announceReviews(s *discordgo.Session) (posted int) {
 
 // announceReviewsPage posts the cards of one page of held files. more reports
 // whether a full page went out, so another may be waiting.
-func (h *Handler) announceReviewsPage(s *discordgo.Session) (posted int, more bool) {
+func (h *Handler) announceReviewsPage(s *discord.Session) (posted int, more bool) {
 	ctx, cancel := h.CtxTimeout(bot.ReapTimeout)
 	defer cancel()
 	rows, err := h.st.ReviewsToAnnounce(ctx, reviewCardsPerPass)
@@ -133,10 +133,10 @@ func (h *Handler) announceReviewsPage(s *discordgo.Session) (posted int, more bo
 			url = m.SourceURL
 		}
 		embed, components := reviewCard(m, url)
-		msg, err := s.ChannelMessageSendComplex(config.LogChannelID, &discordgo.MessageSend{
-			Embeds: []*discordgo.MessageEmbed{embed}, Components: components,
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
-		}, discordgo.WithContext(ctx))
+		msg, err := s.ChannelMessageSendComplex(config.LogChannelID, &discord.MessageSend{
+			Embeds: []*discord.MessageEmbed{embed}, Components: components,
+			AllowedMentions: &discord.MessageAllowedMentions{},
+		}, discord.WithContext(ctx))
 		if err != nil {
 			h.Log.Error("review: post card", "attachment_id", m.AttachmentID, "error", err)
 			time.AfterFunc(reviewRetry, func() {
@@ -158,7 +158,7 @@ func (h *Handler) announceReviewsPage(s *discordgo.Session) (posted int, more bo
 }
 
 // onReviewButton applies an admin's decision.
-func (h *Handler) onReviewButton(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (h *Handler) onReviewButton(s *discord.Session, i *discord.InteractionCreate) {
 	id := i.MessageComponentData().CustomID
 	approve := strings.HasPrefix(id, reviewApprovePrefix)
 	attachmentID := strings.TrimPrefix(strings.TrimPrefix(id, reviewApprovePrefix), reviewRejectPrefix)
@@ -186,7 +186,7 @@ func (h *Handler) onReviewButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 
 	// Rewrite the card in place: the decision, and no buttons.
-	embed := &discordgo.MessageEmbed{Title: "🖼️ Εικόνα για έλεγχο"}
+	embed := &discord.MessageEmbed{Title: "🖼️ Εικόνα για έλεγχο"}
 	if len(i.Message.Embeds) > 0 {
 		cp := *i.Message.Embeds[0]
 		embed = &cp
@@ -198,11 +198,11 @@ func (h *Handler) onReviewButton(s *discordgo.Session, i *discordgo.InteractionC
 		embed.Color = 0xE74C3C
 		embed.Description = "🚫 Απορρίφθηκε από <@" + who + ">. Δεν θα ανέβει."
 	}
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{
-			Embeds: []*discordgo.MessageEmbed{embed}, Components: []discordgo.MessageComponent{},
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
+	if err := s.InteractionRespond(i.Interaction, &discord.InteractionResponse{
+		Type: discord.InteractionResponseUpdateMessage,
+		Data: &discord.InteractionResponseData{
+			Embeds: []*discord.MessageEmbed{embed}, Components: []discord.MessageComponent{},
+			AllowedMentions: &discord.MessageAllowedMentions{},
 		},
 	}); err != nil {
 		h.Log.Warn("review: update card", "error", err)
@@ -215,7 +215,7 @@ func (h *Handler) onReviewButton(s *discordgo.Session, i *discordgo.InteractionC
 
 // cmdMaterialsRescan queues the images uploaded before the content check
 // existed.
-func (h *Handler) cmdMaterialsRescan(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsRescan(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	if h.mat == nil || !h.mat.Vision() {
 		h.Reply(s, i, "Ο έλεγχος εικόνων είναι ανενεργός: χρειάζεται το `GOOGLE_AI_TOKEN`.")
 		return
@@ -262,7 +262,7 @@ func isSnowflake(v string) bool {
 
 // cmdMaterialsRemove takes the material of a message off the pages and out of
 // the bucket for good, whatever its state.
-func (h *Handler) cmdMaterialsRemove(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsRemove(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	if h.mat == nil {
 		h.Reply(s, i, "Το υλικό είναι απενεργοποιημένο: δεν έχει ρυθμιστεί bucket.")
 		return
@@ -336,7 +336,7 @@ func (h *Handler) cmdMaterialsRemove(s *discordgo.Session, i *discordgo.Interact
 // cmdMaterialsScan reads the history of the course channels for material the
 // bot has not seen, and places the stickies. It is the only way old messages
 // are picked up.
-func (h *Handler) cmdMaterialsScan(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsScan(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	if h.mat == nil || !h.matLive.Load() {
 		h.Reply(s, i, "Το υλικό είναι απενεργοποιημένο: δεν έχει ρυθμιστεί bucket ή δεν απαντάει.")
 		return
@@ -361,7 +361,7 @@ func (h *Handler) cmdMaterialsScan(s *discordgo.Session, i *discordgo.Interactio
 // been given yet: held images and reports whose card failed to post, or was lost
 // to a restart before it did. Cards are sent as files are held and reports are
 // filed; nothing looks for the ones that were missed until this runs.
-func (h *Handler) cmdMaterialsCards(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsCards(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	if h.mat == nil {
 		h.Reply(s, i, "Το υλικό είναι απενεργοποιημένο: δεν έχει ρυθμιστεί bucket.")
 		return

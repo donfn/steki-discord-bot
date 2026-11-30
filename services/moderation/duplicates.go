@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -110,7 +110,7 @@ func (t *dupTracker) sweep(now time.Time) {
 
 // dupKey fingerprints a message by its normalised text and its attachments'
 // names and sizes. It returns "" for messages too short to judge.
-func dupKey(m *discordgo.Message) string {
+func dupKey(m *discord.Message) string {
 	text := strings.Join(strings.Fields(strings.ToLower(moderation.Text(m))), " ")
 	attachments := moderation.Attachments(m)
 	if len([]rune(text)) < dupMinLen && len(attachments) == 0 {
@@ -126,7 +126,7 @@ func dupKey(m *discordgo.Message) string {
 
 // screenDuplicates records the message and, on a cross-channel burst, deletes
 // every copy and restricts the member. It reports whether it did.
-func (h *Handler) screenDuplicates(s *discordgo.Session, m *discordgo.MessageCreate) bool {
+func (h *Handler) screenDuplicates(s *discord.Session, m *discord.MessageCreate) bool {
 	key := dupKey(m.Message)
 	if key == "" {
 		return false
@@ -146,13 +146,13 @@ func (h *Handler) screenDuplicates(s *discordgo.Session, m *discordgo.MessageCre
 //
 // Several copies often arrive at once. They queue here, and once one has
 // restricted the member the rest are only deleted: one restriction, one DM.
-func (h *Handler) punishSpam(s *discordgo.Session, m *discordgo.MessageCreate, copies []dupPost, reason string) {
+func (h *Handler) punishSpam(s *discord.Session, m *discord.MessageCreate, copies []dupPost, reason string) {
 	defer h.LockUser(m.Author.ID)()
 	ctx, cancel := h.Ctx()
 	defer cancel()
 	for _, c := range copies {
 		err := h.Retry(ctx, "message.delete", func() error {
-			return s.ChannelMessageDelete(c.channelID, c.messageID, discordgo.WithContext(ctx))
+			return s.ChannelMessageDelete(c.channelID, c.messageID, discord.WithContext(ctx))
 		})
 		if err != nil && !dc.IsMissingResource(err) {
 			h.Log.Warn("spam: delete failed", "channel_id", c.channelID, "message_id", c.messageID, "error", err)

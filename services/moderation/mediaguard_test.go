@@ -5,22 +5,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
-	"github.com/golang-jwt/jwt/v5"
+	"steki-bot/internal/discord"
 
+	"steki-bot/internal/jwt"
 	"steki-bot/internal/tokens"
 )
 
 func TestFlaggedPost(t *testing.T) {
 	cases := []struct {
 		name string
-		msg  *discordgo.Message
+		msg  *discord.Message
 		want bool
 	}{
-		{"plain text", &discordgo.Message{Content: "καλημέρα"}, false},
-		{"link", &discordgo.Message{Content: "δες https://example.com/x"}, true},
-		{"www link", &discordgo.Message{Content: "www.example.com"}, true},
-		{"attachment", &discordgo.Message{Attachments: []*discordgo.MessageAttachment{{ID: "1"}}}, true},
+		{"plain text", &discord.Message{Content: "καλημέρα"}, false},
+		{"link", &discord.Message{Content: "δες https://example.com/x"}, true},
+		{"www link", &discord.Message{Content: "www.example.com"}, true},
+		{"attachment", &discord.Message{Attachments: []*discord.MessageAttachment{{ID: "1"}}}, true},
 	}
 	for _, c := range cases {
 		if got := flaggedPost(c.msg); got != c.want {
@@ -32,8 +32,8 @@ func TestFlaggedPost(t *testing.T) {
 func TestGuardMessageButton(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
 		_, comps := guardMessage("", "https://x/verify?t=abc", disabled)
-		btn := comps[0].(discordgo.ActionsRow).Components[0].(discordgo.Button)
-		if btn.Label != "Αφαίρεση περιορισμών" || btn.Style != discordgo.LinkButton {
+		btn := comps[0].(discord.ActionsRow).Components[0].(discord.Button)
+		if btn.Label != "Αφαίρεση περιορισμών" || btn.Style != discord.LinkButton {
 			t.Fatalf("button = %+v", btn)
 		}
 		if btn.Disabled != disabled {

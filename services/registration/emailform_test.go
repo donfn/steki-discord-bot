@@ -3,7 +3,7 @@ package registration
 import (
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestCleanEmailInput(t *testing.T) {
@@ -27,8 +27,8 @@ func TestCleanEmailInput(t *testing.T) {
 }
 
 func TestModalValue(t *testing.T) {
-	rows := []discordgo.MessageComponent{&discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		&discordgo.TextInput{CustomID: emailInputID, Value: "th1@edu.hmu.gr"},
+	rows := []discord.MessageComponent{&discord.ActionsRow{Components: []discord.MessageComponent{
+		&discord.TextInput{CustomID: emailInputID, Value: "th1@edu.hmu.gr"},
 	}}}
 	if got := modalValue(rows, emailInputID); got != "th1@edu.hmu.gr" {
 		t.Fatalf("modalValue = %q", got)
@@ -41,7 +41,7 @@ func TestModalValue(t *testing.T) {
 // The member can read and react in their channel but never write in it.
 func TestRegisterChannelIsReadOnlyForMember(t *testing.T) {
 	data := registerChannelData("guild", "42")
-	var member *discordgo.PermissionOverwrite
+	var member *discord.PermissionOverwrite
 	for _, ow := range data.PermissionOverwrites {
 		if ow.ID == "42" {
 			member = ow
@@ -50,10 +50,10 @@ func TestRegisterChannelIsReadOnlyForMember(t *testing.T) {
 	if member == nil {
 		t.Fatal("no overwrite for the member")
 	}
-	if member.Allow&discordgo.PermissionViewChannel == 0 || member.Allow&discordgo.PermissionAddReactions == 0 {
+	if member.Allow&discord.PermissionViewChannel == 0 || member.Allow&discord.PermissionAddReactions == 0 {
 		t.Errorf("member cannot view or react: allow=%b", member.Allow)
 	}
-	if member.Deny&discordgo.PermissionSendMessages == 0 || member.Allow&discordgo.PermissionSendMessages != 0 {
+	if member.Deny&discord.PermissionSendMessages == 0 || member.Allow&discord.PermissionSendMessages != 0 {
 		t.Errorf("member can still send messages: allow=%b deny=%b", member.Allow, member.Deny)
 	}
 }

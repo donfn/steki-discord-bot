@@ -8,11 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
+	"steki-bot/internal/s3"
 )
 
 var (
@@ -39,88 +36,55 @@ type Objects interface {
 
 // Bucket is Objects on an S3-compatible bucket.
 type Bucket struct {
-	client *minio.Client
-	name   string
+	client *s3.Client
 }
 
 // NewBucket connects to a bucket at endpoint (a URL such as
 // https://t3.storageapi.dev). pathStyle is for servers without virtual-hosted
 // buckets, such as a local MinIO; Railway's use virtual-hosted URLs.
 func NewBucket(endpoint, region, accessKey, secretKey, name string, pathStyle bool) (*Bucket, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("s3db: bad bucket endpoint %q", endpoint)
-	}
-	lookup := minio.BucketLookupDNS
-	if pathStyle {
-		lookup = minio.BucketLookupPath
-	}
-	client, err := minio.New(u.Host, &minio.Options{
-		Creds:        credentials.NewStaticV4(accessKey, secretKey, ""),
-		Secure:       u.Scheme != "http",
-		Region:       region,
-		BucketLookup: lookup,
+	client, err := s3.New(s3.Config{
+		Endpoint:  endpoint,
+		Region:    region,
+		AccessKey: accessKey,
+		SecretKey: secretKey,
+		Bucket:    name,
+		PathStyle: pathStyle,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("s3db: bucket client: %w", err)
 	}
-	return &Bucket{client: client, name: name}, nil
+	return &Bucket{client: client}, nil
 }
 
 func (b *Bucket) Get(ctx context.Context, key string, w io.Writer) (string, error) {
-	obj, err := b.client.GetObject(ctx, b.name, key, minio.GetObjectOptions{})
+	etag, err := b.client.Get(ctx, key, w)
 	if err != nil {
 		return "", classify(err)
 	}
-	defer obj.Close()
-	st, err := obj.Stat()
-	if err != nil {
-		return "", classify(err)
-	}
-	if _, err := io.Copy(w, obj); err != nil {
-		return "", classify(err)
-	}
-	return st.ETag, nil
+	return etag, nil
 }
 
 func (b *Bucket) Put(ctx context.Context, key string, r io.Reader, size int64) error {
-	_, err := b.client.PutObject(ctx, b.name, key, r, size, minio.PutObjectOptions{
-		ContentType: "application/octet-stream",
-		PartSize:    5 << 20,
-		NumThreads:  1,
-	})
-	return classify(err)
+	return classify(b.client.Put(ctx, key, r, size, "application/octet-stream"))
 }
 
 func (b *Bucket) PutIf(ctx context.Context, key string, body []byte, etag string) (string, error) {
-	opts := minio.PutObjectOptions{
-		ContentType:      "application/json",
-		DisableMultipart: true,
-		SendContentMd5:   true,
-	}
-	if etag == "" {
-		opts.SetMatchETagExcept("*")
-	} else {
-		opts.SetMatchETag(etag)
-	}
-	info, err := b.client.PutObject(ctx, b.name, key, bytes.NewReader(body), int64(len(body)), opts)
+	newEtag, err := b.client.PutIf(ctx, key, body, etag, "application/json")
 	if err != nil {
 		return "", classify(err)
 	}
-	return info.ETag, nil
+	return newEtag, nil
 }
 
 func (b *Bucket) Delete(ctx context.Context, key string) error {
-	return classify(b.client.RemoveObject(ctx, b.name, key, minio.RemoveObjectOptions{}))
+	return classify(b.client.Delete(ctx, key))
 }
 
 func (b *Bucket) List(ctx context.Context, prefix string) ([]string, error) {
-	var keys []string
-	for o := range b.client.ListObjects(ctx, b.name, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-		if o.Err != nil {
-			return nil, classify(o.Err)
-		}
-		keys = append(keys, o.Key)
+	keys, err := b.client.List(ctx, prefix)
+	if err != nil {
+		return nil, classify(err)
 	}
 	return keys, nil
 }
@@ -130,12 +94,10 @@ func classify(err error) error {
 	if err == nil {
 		return nil
 	}
-	resp := minio.ToErrorResponse(err)
 	switch {
-	case resp.Code == "NoSuchKey" || resp.StatusCode == http.StatusNotFound:
+	case errors.Is(err, s3.ErrNotFound):
 		return fmt.Errorf("%w: %v", ErrNotFound, err)
-	case resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusConflict ||
-		resp.Code == "PreconditionFailed":
+	case errors.Is(err, s3.ErrConflict):
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	return err

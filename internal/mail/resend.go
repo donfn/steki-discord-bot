@@ -7,37 +7,56 @@
 package mail
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
-
-	"github.com/resend/resend-go/v3"
 )
 
 const subject = "Εγγραφή στο Steki"
 
-// headerCID names the inline header picture in the HTML.
-const headerCID = "steki-header"
+const resendEmailsURL = "https://api.resend.com/emails"
 
 // Mailer sends registration emails.
 type Mailer struct {
-	client *resend.Client
-	from   string
-	log    *slog.Logger
+	apiKey     string
+	apiURL     string
+	from       string
+	client     *http.Client
+	retryDelay time.Duration
+	log        *slog.Logger
 }
 
 // New builds a Mailer. from is a full RFC 5322 address such as
 // "Steki <steki@poiw.org>"; its domain must be verified in Resend.
 func New(apiKey, from string, logger *slog.Logger) *Mailer {
 	return &Mailer{
-		client: resend.NewClient(apiKey),
-		from:   from,
-		log:    logger,
+		apiKey:     apiKey,
+		apiURL:     resendEmailsURL,
+		from:       from,
+		client:     &http.Client{},
+		retryDelay: time.Second,
+		log:        logger,
 	}
+}
+
+type resendEmailRequest struct {
+	From    string   `json:"from"`
+	To      []string `json:"to"`
+	Subject string   `json:"subject"`
+	Html    string   `json:"html,omitempty"`
+	Text    string   `json:"text,omitempty"`
+}
+
+type resendEmailResponse struct {
+	ID string `json:"id"`
 }
 
 // Link is everything one registration email shows.
@@ -49,39 +68,30 @@ type Link struct {
 	UniName    string        // the university the address belongs to
 	UniLogoURL string        // absolute URL of the university's logo
 	LogoURL    string        // absolute URL of the Steki logo
-	Logo       []byte        // the Steki logo PNG, drawn into the header
-	UniLogo    []byte        // the university logo PNG, drawn into the header
+	Logo       []byte        // unused; retained for caller compatibility
+	UniLogo    []byte        // unused; retained for caller compatibility
 	ValidFor   time.Duration // how long the link works
 }
 
 // SendVerificationLink emails the consent link. It retries once on failure,
 // because a transient provider error should not cost the member their attempt.
 func (m *Mailer) SendVerificationLink(ctx context.Context, l Link) error {
-	req := &resend.SendEmailRequest{
+	req := &resendEmailRequest{
 		From:    m.from,
 		To:      []string{l.Email},
 		Subject: subject,
+		Html:    htmlBody(l),
 		Text:    plainBody(l),
-	}
-	header, err := renderHeader(ctx, l)
-	if err != nil {
-		m.log.Warn("email header not drawn; sending the HTML one", "error", err)
-		req.Html = htmlBody(l, false)
-	} else {
-		req.Html = htmlBody(l, true)
-		req.Attachments = []*resend.Attachment{{
-			Content: header, Filename: "steki.png", ContentType: "image/png", ContentId: headerCID,
-		}}
 	}
 
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
 		sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		sent, err := m.client.Emails.SendWithContext(sendCtx, req)
+		id, err := m.sendEmail(sendCtx, req)
 		cancel()
 
 		if err == nil {
-			m.log.Info("verification email sent", "message_id", sent.Id, "attempt", attempt)
+			m.log.Info("verification email sent", "message_id", id, "attempt", attempt)
 			return nil
 		}
 		lastErr = err
@@ -91,14 +101,51 @@ func (m *Mailer) SendVerificationLink(ctx context.Context, l Link) error {
 			break
 		}
 		if attempt == 1 {
+			delay := m.retryDelay
+			if delay <= 0 {
+				delay = time.Second
+			}
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("send verification link: %w", errors.Join(lastErr, ctx.Err()))
-			case <-time.After(time.Second):
+			case <-time.After(delay):
 			}
 		}
 	}
 	return fmt.Errorf("send verification link: %w", lastErr)
+}
+
+func (m *Mailer) sendEmail(ctx context.Context, payload *resendEmailRequest) (string, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal resend request: %w", err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, m.apiURL, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+m.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+
+	resp, err := m.client.Do(httpReq)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return "", fmt.Errorf("read resend response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("resend status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var out resendEmailResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return "", fmt.Errorf("decode resend response: %w", err)
+	}
+	return out.ID, nil
 }
 
 func minutes(d time.Duration) int {
@@ -119,9 +166,8 @@ func plainBody(l Link) string {
 // plain sheet with a hairline border, a yellow button. Mail clients ignore
 // stylesheets and most modern CSS, so it is built from tables with inline
 // styles. It pins the light scheme: clients that recolour emails for dark mode
-// would turn the brand yellow into mud. With picture set, the
-// top is the inline header PNG (see renderHeader); without, it is HTML.
-func htmlBody(l Link, picture bool) string {
+// would turn the brand yellow into mud.
+func htmlBody(l Link) string {
 	e := html.EscapeString
 	// The address breaks only at the @ on a narrow screen: thXXXXX / @edu.hmu.gr.
 	user, domain, _ := strings.Cut(l.Email, "@")
@@ -137,20 +183,11 @@ func htmlBody(l Link, picture bool) string {
 		"{{LOGO}}", e(l.LogoURL),
 		"{{MINUTES}}", fmt.Sprint(minutes(l.ValidFor)),
 	)
-	header := fallbackHeader
-	if picture {
-		header = htmlHeader
-	}
-	return r.Replace(strings.Replace(htmlTemplate, "{{HEADER}}", header, 1))
+	return r.Replace(strings.Replace(htmlTemplate, "{{HEADER}}", fallbackHeader, 1))
 }
 
-// htmlHeader is the top of the email when it is sent as a picture: the PNG
-// carries the logo, headline and Discord ↔ university pair, and its alt text
-// says the same for clients that block images.
-const htmlHeader = `      <img src="cid:` + headerCID + `" width="384" alt="Σύνδεσε τον λογαριασμό σου: {{USERNAME}} ↔ {{EMAIL}}" style="display:block;width:100%;max-width:384px;height:auto;margin:0 0 20px;border:0;">
-`
-
-// fallbackHeader is the same top in HTML, for when the picture cannot be drawn.
+// fallbackHeader is the top of the email in HTML: logo, headline and the
+// Discord ↔ university pair.
 const fallbackHeader = `      <img src="{{LOGO}}" width="52" height="52" alt="στέκι" style="display:block;width:52px;height:52px;border-radius:12px;">
 
       <h1 style="margin:22px 0 10px;font-family:'Commissioner',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:28px;line-height:1.2;font-weight:700;color:#1B1A17;">Σύνδεσε τον λογαριασμό σου</h1>

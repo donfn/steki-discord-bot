@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -58,16 +58,16 @@ func isGhost(joined time.Time, lastMessage *time.Time, cutoff time.Time) bool {
 // countsAsActivity reports whether a message is one a member chose to send:
 // not a bot's, a webhook's, or a system message such as a join notice, which
 // carries the member as its author.
-func countsAsActivity(m *discordgo.Message) bool {
+func countsAsActivity(m *discord.Message) bool {
 	if m == nil || m.Author == nil || m.Author.Bot || m.WebhookID != "" {
 		return false
 	}
-	return m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply
+	return m.Type == discord.MessageTypeDefault || m.Type == discord.MessageTypeReply
 }
 
 // joinedAt is when a member joined, or now when Discord did not say, which
 // gives them the full window rather than ghosting them on missing data.
-func joinedAt(m *discordgo.Member, now time.Time) time.Time {
+func joinedAt(m *discord.Member, now time.Time) time.Time {
 	if m.JoinedAt.IsZero() {
 		return now
 	}
@@ -77,7 +77,7 @@ func joinedAt(m *discordgo.Member, now time.Time) time.Time {
 // noteActivity stamps the author of a gateway message in the index and, if
 // they hold the ghost role, takes it away. The Member that comes with a guild
 // message carries the author's roles and join time.
-func (h *Handler) noteActivity(s *discordgo.Session, m *discordgo.Message) {
+func (h *Handler) noteActivity(s *discord.Session, m *discord.Message) {
 	if !countsAsActivity(m) {
 		return
 	}
@@ -108,7 +108,7 @@ func (h *Handler) noteActivity(s *discordgo.Session, m *discordgo.Message) {
 }
 
 // noteJoin adds a member to the index when they join.
-func (h *Handler) noteJoin(m *discordgo.Member) {
+func (h *Handler) noteJoin(m *discord.Member) {
 	ctx, cancel := h.Ctx()
 	defer cancel()
 	if err := h.activity.RecordJoin(ctx, m.User.ID, joinedAt(m, time.Now())); err != nil {
@@ -128,7 +128,7 @@ func (h *Handler) noteLeave(userID string) {
 // syncActivityRoster makes the index list exactly the members of a full member
 // list, adding any join the gateway missed and dropping any leave it missed.
 // It leaves every last message as it is.
-func (h *Handler) syncActivityRoster(ctx context.Context, members []*discordgo.Member, listedAt time.Time) {
+func (h *Handler) syncActivityRoster(ctx context.Context, members []*discord.Member, listedAt time.Time) {
 	now := time.Now()
 	entries := make([]store.ActivityEntry, 0, len(members))
 	for _, m := range members {
@@ -143,7 +143,7 @@ func (h *Handler) syncActivityRoster(ctx context.Context, members []*discordgo.M
 }
 
 // sweepGhosts gives the role to members who have been silent for three months.
-func (h *Handler) sweepGhosts(s *discordgo.Session) {
+func (h *Handler) sweepGhosts(s *discord.Session) {
 	guildID := h.GuildID()
 	if guildID == "" {
 		return
@@ -181,13 +181,13 @@ func (h *Handler) sweepGhosts(s *discordgo.Session) {
 }
 
 // setGhostRole gives a member the ghost role or takes it away.
-func (h *Handler) setGhostRole(ctx context.Context, s *discordgo.Session, guildID, userID string, add bool) error {
+func (h *Handler) setGhostRole(ctx context.Context, s *discord.Session, guildID, userID string, add bool) error {
 	return h.Retry(ctx, "ghosts.role", func() error {
 		if add {
 			return s.GuildMemberRoleAdd(guildID, userID, bot.GhostRoleID,
-				discordgo.WithAuditLogReason("ghost: no message for 3 months"), discordgo.WithContext(ctx))
+				discord.WithAuditLogReason("ghost: no message for 3 months"), discord.WithContext(ctx))
 		}
 		return s.GuildMemberRoleRemove(guildID, userID, bot.GhostRoleID,
-			discordgo.WithAuditLogReason("ghost: active again"), discordgo.WithContext(ctx))
+			discord.WithAuditLogReason("ghost: active again"), discord.WithContext(ctx))
 	})
 }

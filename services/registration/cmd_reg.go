@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -18,7 +18,7 @@ import (
 // historyLimit is how many events /reg history shows.
 const historyLimit = 25
 
-func (h *Handler) cmdRegStatus(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegStatus(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -84,7 +84,7 @@ func reapHint(idle time.Duration) string {
 	}
 }
 
-func (h *Handler) cmdRegHistory(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegHistory(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -135,7 +135,7 @@ func (h *Handler) cmdRegHistory(s *discordgo.Session, i *discordgo.InteractionCr
 	h.Reply(s, i, b.String())
 }
 
-func (h *Handler) cmdRegStuck(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegStuck(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	ctx, cancel := h.Ctx()
 	defer cancel()
 
@@ -165,7 +165,7 @@ func (h *Handler) cmdRegStuck(s *discordgo.Session, i *discordgo.InteractionCrea
 	h.Reply(s, i, b.String())
 }
 
-func (h *Handler) cmdRegRestart(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegRestart(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -207,7 +207,7 @@ func (h *Handler) cmdRegRestart(s *discordgo.Session, i *discordgo.InteractionCr
 // forgets their verification, the verified roles come off, and they get a
 // fresh registration channel. Unless release_email is set they keep the claim
 // on their address, so they can re-register with it but nobody else can.
-func (h *Handler) cmdRegReregister(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegReregister(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	release := false
 	if o := bot.FindOpt(sub.Options, "release_email"); o != nil {
@@ -252,7 +252,7 @@ func (h *Handler) cmdRegReregister(s *discordgo.Session, i *discordgo.Interactio
 	var kept []string
 	for _, roleID := range bot.VerifiedRoleIDs {
 		err := h.Retry(ctx, "member.role.remove", func() error {
-			return s.GuildMemberRoleRemove(i.GuildID, user.ID, roleID, discordgo.WithContext(ctx))
+			return s.GuildMemberRoleRemove(i.GuildID, user.ID, roleID, discord.WithContext(ctx))
 		})
 		if err != nil && !dc.IsMissingResource(err) {
 			h.Log.Warn("reregister: remove role failed", "user_id", user.ID, "role_id", roleID, "error", err)
@@ -278,7 +278,7 @@ func (h *Handler) cmdRegReregister(s *discordgo.Session, i *discordgo.Interactio
 	h.Reply(s, i, msg)
 }
 
-func (h *Handler) cmdRegVerify(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegVerify(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	email := store.NormalizeEmail(bot.OptString(sub.Options, "email"))
 
@@ -331,7 +331,7 @@ func (h *Handler) cmdRegVerify(s *discordgo.Session, i *discordgo.InteractionCre
 // cmdRegForget erases a former member from the database. It is limited to
 // people who are no longer on the server: for someone still here the database
 // has to keep matching their roles, and /reg reregister is the way to reset them.
-func (h *Handler) cmdRegForget(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegForget(s *discord.Session, i *discord.InteractionCreate, sub *discord.ApplicationCommandInteractionDataOption) {
 	user := bot.OptUser(i, sub.Options, "user")
 	if user.Bot {
 		h.Reply(s, i, "Τα bots δεν έχουν εγγραφή.")
@@ -405,7 +405,7 @@ func (h *Handler) cmdRegForget(s *discordgo.Session, i *discordgo.InteractionCre
 // refreshes the member index behind the ghost role. Nothing runs it by
 // itself: run it after the bot was down, or when /reg stuck shows a member
 // without a channel.
-func (h *Handler) cmdRegReconcile(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdRegReconcile(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	h.Log.Info("reconcile requested", "user_id", bot.ActorID(i))
 	rep, err := h.reconcile(s)
 	switch {

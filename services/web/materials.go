@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -55,14 +55,14 @@ const (
 )
 
 // isCourseChannel reports whether ch is a course channel.
-func isCourseChannel(ch *discordgo.Channel) bool {
-	return ch != nil && ch.Type == discordgo.ChannelTypeGuildText &&
+func isCourseChannel(ch *discord.Channel) bool {
+	return ch != nil && ch.Type == discord.ChannelTypeGuildText &&
 		slices.Contains(courseCategoryIDs, ch.ParentID)
 }
 
 // hasSticky reports whether ch keeps a sticky message: course channels do,
 // except the statistics channels, where members post their exam results.
-func hasSticky(ch *discordgo.Channel) bool {
+func hasSticky(ch *discord.Channel) bool {
 	return isCourseChannel(ch) && !strings.HasPrefix(strings.ToLower(ch.Name), noStickyPrefix)
 }
 
@@ -88,7 +88,7 @@ func (h *Handler) materialLink(userID, channelID, viewer string) (link, tokenID 
 // material, a PDF or a JPEG, judged by name or declared type, or "" for
 // anything else. The screener checks the content itself before the file is
 // listed.
-func materialType(a *discordgo.MessageAttachment) string {
+func materialType(a *discord.MessageAttachment) string {
 	ext := strings.ToLower(path.Ext(a.Filename))
 	declared := strings.ToLower(a.ContentType)
 	switch {
@@ -111,7 +111,7 @@ type materialHome struct {
 }
 
 // homeFor resolves the home of ch, looking its parent up when it is a thread.
-func (h *Handler) homeFor(ctx context.Context, s *discordgo.Session, ch *discordgo.Channel) materialHome {
+func (h *Handler) homeFor(ctx context.Context, s *discord.Session, ch *discord.Channel) materialHome {
 	if !ch.IsThread() {
 		return materialHome{id: ch.ID, folders: []string{ch.Name}}
 	}
@@ -124,7 +124,7 @@ func (h *Handler) homeFor(ctx context.Context, s *discordgo.Session, ch *discord
 
 // recordMaterials adds the PDFs and JPEGs of one message to the materials
 // table and returns how many were new.
-func (h *Handler) recordMaterials(ctx context.Context, m *discordgo.Message, home materialHome, guildID string) int {
+func (h *Handler) recordMaterials(ctx context.Context, m *discord.Message, home materialHome, guildID string) int {
 	if m.Author == nil {
 		return 0
 	}
@@ -133,7 +133,7 @@ func (h *Handler) recordMaterials(ctx context.Context, m *discordgo.Message, hom
 
 // recordAttachments is recordMaterials with the uploader and caption given,
 // for files the bot reposts on a member's behalf.
-func (h *Handler) recordAttachments(ctx context.Context, m *discordgo.Message, home materialHome, guildID,
+func (h *Handler) recordAttachments(ctx context.Context, m *discord.Message, home materialHome, guildID,
 	uploaderID string, uploaderBot bool, caption string) int {
 	added := 0
 	for _, a := range m.Attachments {
@@ -172,7 +172,7 @@ func (h *Handler) recordAttachments(ctx context.Context, m *discordgo.Message, h
 // onMaterialMessage handles a new message that passed screening: its files
 // are queued for backup, and in a course channel the sticky moves back to
 // the bottom.
-func (h *Handler) onMaterialMessage(s *discordgo.Session, ch *discordgo.Channel, m *discordgo.Message) {
+func (h *Handler) onMaterialMessage(s *discord.Session, ch *discord.Channel, m *discord.Message) {
 	if h.mat == nil {
 		return
 	}
@@ -201,7 +201,7 @@ func (h *Handler) onMaterialMessage(s *discordgo.Session, ch *discordgo.Channel,
 
 // forgetMaterials hides the files of deleted messages from the page. Their
 // copies stay in the bucket. A deleted sticky is put back.
-func (h *Handler) forgetMaterials(s *discordgo.Session, guildID, channelID string, messageIDs ...string) {
+func (h *Handler) forgetMaterials(s *discord.Session, guildID, channelID string, messageIDs ...string) {
 	if h.mat == nil || !h.InHomeGuild(guildID) {
 		return
 	}
@@ -220,13 +220,13 @@ func (h *Handler) forgetMaterials(s *discordgo.Session, guildID, channelID strin
 }
 
 // onMessageDeleteBulk is a moderator purging many messages at once.
-func (h *Handler) onMessageDeleteBulk(s *discordgo.Session, m *discordgo.MessageDeleteBulk) {
+func (h *Handler) onMessageDeleteBulk(s *discord.Session, m *discord.MessageDeleteBulk) {
 	h.forgetMaterials(s, m.GuildID, m.ChannelID, m.Messages...)
 }
 
 // pruneMaterials hides files an edit removed from a message. Discord lets
 // the author remove attachments, not add them.
-func (h *Handler) pruneMaterials(s *discordgo.Session, m *discordgo.Message) {
+func (h *Handler) pruneMaterials(s *discord.Session, m *discord.Message) {
 	if h.mat == nil || m.Attachments == nil || !h.InHomeGuild(m.GuildID) {
 		return
 	}
@@ -247,15 +247,15 @@ func (h *Handler) pruneMaterials(s *discordgo.Session, m *discordgo.Message) {
 
 // refreshMaterialSource fetches a new signed link for an attachment whose
 // stored link expired before it could be backed up.
-func (h *Handler) refreshMaterialSource(s *discordgo.Session) materials.Refresher {
+func (h *Handler) refreshMaterialSource(s *discord.Session) materials.Refresher {
 	return func(ctx context.Context, m *store.Material) (string, error) {
-		var msg *discordgo.Message
+		var msg *discord.Message
 		err := h.Retry(ctx, "materials.refresh", func() error {
 			var err error
-			msg, err = s.ChannelMessage(m.ChannelID, m.MessageID, discordgo.WithContext(ctx))
+			msg, err = s.ChannelMessage(m.ChannelID, m.MessageID, discord.WithContext(ctx))
 			return err
 		})
-		if dc.IsMissingResource(err) || dc.APICode(err) == discordgo.ErrCodeUnknownMessage {
+		if dc.IsMissingResource(err) || dc.APICode(err) == discord.ErrCodeUnknownMessage {
 			return "", materials.ErrSourceGone
 		}
 		if err != nil {
@@ -273,7 +273,7 @@ func (h *Handler) refreshMaterialSource(s *discordgo.Session) materials.Refreshe
 // scanMaterials walks the history of every course channel and its threads and
 // records the PDFs and JPEGs it finds. It returns how many channels it read
 // and how many new files it found. It only runs when an admin asks.
-func (h *Handler) scanMaterials(s *discordgo.Session) (channelsRead, newFiles int) {
+func (h *Handler) scanMaterials(s *discord.Session) (channelsRead, newFiles int) {
 	guildID := h.GuildID()
 	if guildID == "" || h.mat == nil {
 		return 0, 0
@@ -285,8 +285,8 @@ func (h *Handler) scanMaterials(s *discordgo.Session) (channelsRead, newFiles in
 		h.Log.Error("materials: list channels for scan", "error", err)
 		return 0, 0
 	}
-	byID := make(map[string]*discordgo.Channel, len(channels))
-	var courses []*discordgo.Channel
+	byID := make(map[string]*discord.Channel, len(channels))
+	var courses []*discord.Channel
 	for _, ch := range channels {
 		byID[ch.ID] = ch
 		if isCourseChannel(ch) {
@@ -318,7 +318,7 @@ func (h *Handler) scanMaterials(s *discordgo.Session) (channelsRead, newFiles in
 		n, err := h.scanChannel(s, ch, home, guildID)
 		found += n
 		switch {
-		case dc.RESTCode(err) == 403 || dc.APICode(err) == discordgo.ErrCodeMissingAccess:
+		case dc.RESTCode(err) == 403 || dc.APICode(err) == discord.ErrCodeMissingAccess:
 			h.Log.Debug("materials: channel not readable; skipped", "channel_id", ch.ID, "name", ch.Name)
 		case err != nil:
 			h.Log.Warn("materials: scan channel", "channel_id", ch.ID, "name", ch.Name, "error", err)
@@ -331,24 +331,24 @@ func (h *Handler) scanMaterials(s *discordgo.Session) (channelsRead, newFiles in
 
 // materialThreads lists the guild's threads: active ones, and the archived
 // public threads of every channel that can have them.
-func (h *Handler) materialThreads(s *discordgo.Session, guildID string, channels []*discordgo.Channel) []*discordgo.Channel {
+func (h *Handler) materialThreads(s *discord.Session, guildID string, channels []*discord.Channel) []*discord.Channel {
 	ctx, cancel := h.CtxTimeout(5 * time.Minute)
 	defer cancel()
-	var out []*discordgo.Channel
-	if active, err := s.GuildThreadsActive(guildID, discordgo.WithContext(ctx)); err == nil {
+	var out []*discord.Channel
+	if active, err := s.GuildThreadsActive(guildID, discord.WithContext(ctx)); err == nil {
 		out = append(out, active.Threads...)
 	} else {
 		h.Log.Warn("materials: list active threads", "error", err)
 	}
 	for _, ch := range channels {
 		switch ch.Type {
-		case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildForum:
+		case discord.ChannelTypeGuildText, discord.ChannelTypeGuildNews, discord.ChannelTypeGuildForum:
 		default:
 			continue
 		}
 		var before *time.Time
 		for ctx.Err() == nil {
-			list, err := s.ThreadsArchived(ch.ID, before, 100, discordgo.WithContext(ctx))
+			list, err := s.ThreadsArchived(ch.ID, before, 100, discord.WithContext(ctx))
 			if err != nil {
 				break // typically no permission to read the channel
 			}
@@ -365,14 +365,14 @@ func (h *Handler) materialThreads(s *discordgo.Session, guildID string, channels
 		}
 	}
 	// A thread can be both just-archived and in the active list.
-	slices.SortFunc(out, func(a, b *discordgo.Channel) int { return strings.Compare(a.ID, b.ID) })
-	return slices.CompactFunc(out, func(a, b *discordgo.Channel) bool { return a.ID == b.ID })
+	slices.SortFunc(out, func(a, b *discord.Channel) int { return strings.Compare(a.ID, b.ID) })
+	return slices.CompactFunc(out, func(a, b *discord.Channel) bool { return a.ID == b.ID })
 }
 
 // scanChannel brings one channel's scan up to date: first the messages
 // posted above the scanned range since the last pass, then further back into
 // history until the first message. Progress is saved after every page.
-func (h *Handler) scanChannel(s *discordgo.Session, ch *discordgo.Channel, home materialHome, guildID string) (int, error) {
+func (h *Handler) scanChannel(s *discord.Session, ch *discord.Channel, home materialHome, guildID string) (int, error) {
 	ctx, cancel := h.CtxTimeout(scanTimeout)
 	defer cancel()
 
@@ -388,17 +388,17 @@ func (h *Handler) scanChannel(s *discordgo.Session, ch *discordgo.Channel, home 
 	}
 
 	found := 0
-	page := func(before string) ([]*discordgo.Message, error) {
-		var msgs []*discordgo.Message
+	page := func(before string) ([]*discord.Message, error) {
+		var msgs []*discord.Message
 		err := h.Retry(ctx, "materials.history", func() error {
 			var err error
-			msgs, err = s.ChannelMessages(ch.ID, 100, before, "", "", discordgo.WithContext(ctx))
+			msgs, err = s.ChannelMessages(ch.ID, 100, before, "", "", discord.WithContext(ctx))
 			return err
 		})
 		time.Sleep(scanPagePause)
 		return msgs, err
 	}
-	record := func(msgs []*discordgo.Message) {
+	record := func(msgs []*discord.Message) {
 		n := 0
 		for _, m := range msgs {
 			n += h.recordMaterials(ctx, m, home, guildID)
@@ -419,7 +419,7 @@ func (h *Handler) scanChannel(s *discordgo.Session, ch *discordgo.Channel, home 
 				return found, err
 			}
 			fresh := msgs
-			if i := slices.IndexFunc(msgs, func(m *discordgo.Message) bool { return !newerID(m.ID, st.HighID) }); i >= 0 {
+			if i := slices.IndexFunc(msgs, func(m *discord.Message) bool { return !newerID(m.ID, st.HighID) }); i >= 0 {
 				fresh = msgs[:i]
 			}
 			if newest == "" && len(fresh) > 0 {
@@ -471,7 +471,7 @@ func newerID(a, b string) bool {
 // MaterialSource returns the verify.MaterialSource that serves the material
 // page from the database and the bucket, or nil when the bucket is not
 // configured.
-func (h *Handler) MaterialSource(s *discordgo.Session) verify.MaterialSource {
+func (h *Handler) MaterialSource(s *discord.Session) verify.MaterialSource {
 	if h.mat == nil {
 		return nil
 	}
@@ -480,7 +480,7 @@ func (h *Handler) MaterialSource(s *discordgo.Session) verify.MaterialSource {
 
 type materialSource struct {
 	h *Handler
-	s *discordgo.Session
+	s *discord.Session
 }
 
 func (src *materialSource) Channel(ctx context.Context, channelID string) (*verify.MaterialChannel, error) {

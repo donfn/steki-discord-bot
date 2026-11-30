@@ -105,7 +105,8 @@ func Harden(h http.Handler, logger *slog.Logger) http.Handler {
 		budget := lim
 		// Assistants call the MCP endpoint in bursts, and the hosted ones share
 		// addresses between many members; every call needs a valid token.
-		if strings.HasPrefix(r.URL.Path, filesPath) || r.URL.Path == mcpPath {
+		// Self-hosted frontend assets are also fetched in bursts on cold loads.
+		if strings.HasPrefix(r.URL.Path, filesPath) || strings.HasPrefix(r.URL.Path, assetsPath) || r.URL.Path == mcpPath {
 			budget = files
 		}
 		if r.URL.Path != "/healthz" && !budget.allow(ClientIP(r), time.Now()) {

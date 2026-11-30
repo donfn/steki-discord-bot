@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/store"
 )
@@ -55,7 +55,7 @@ func TestFromDiscordCDN(t *testing.T) {
 }
 
 func TestFileKeyAndHash(t *testing.T) {
-	a := &discordgo.MessageAttachment{Filename: "Image.JPG", Size: 123}
+	a := &discord.MessageAttachment{Filename: "Image.JPG", Size: 123}
 	if got := fileKey(a); got != "image.jpg:123" {
 		t.Errorf("fileKey = %q", got)
 	}

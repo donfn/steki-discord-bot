@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
-func msg(id, author, content string, bot bool) *discordgo.Message {
-	return &discordgo.Message{ID: id, Content: content, Author: &discordgo.User{ID: author, Bot: bot}}
+func msg(id, author, content string, bot bool) *discord.Message {
+	return &discord.Message{ID: id, Content: content, Author: &discord.User{ID: author, Bot: bot}}
 }
 
 func TestMsgCacheEditReturnsPreviousContent(t *testing.T) {

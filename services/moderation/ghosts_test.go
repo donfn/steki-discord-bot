@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 )
 
 func TestIsGhost(t *testing.T) {
@@ -37,18 +37,18 @@ func TestIsGhost(t *testing.T) {
 }
 
 func TestCountsAsActivity(t *testing.T) {
-	user := &discordgo.User{ID: "1"}
+	user := &discord.User{ID: "1"}
 	cases := []struct {
 		name string
-		m    *discordgo.Message
+		m    *discord.Message
 		want bool
 	}{
-		{"plain message", &discordgo.Message{Author: user, Type: discordgo.MessageTypeDefault}, true},
-		{"reply", &discordgo.Message{Author: user, Type: discordgo.MessageTypeReply}, true},
-		{"join notice", &discordgo.Message{Author: user, Type: discordgo.MessageTypeGuildMemberJoin}, false},
-		{"bot", &discordgo.Message{Author: &discordgo.User{ID: "2", Bot: true}}, false},
-		{"webhook", &discordgo.Message{Author: user, WebhookID: "9"}, false},
-		{"no author", &discordgo.Message{}, false},
+		{"plain message", &discord.Message{Author: user, Type: discord.MessageTypeDefault}, true},
+		{"reply", &discord.Message{Author: user, Type: discord.MessageTypeReply}, true},
+		{"join notice", &discord.Message{Author: user, Type: discord.MessageTypeGuildMemberJoin}, false},
+		{"bot", &discord.Message{Author: &discord.User{ID: "2", Bot: true}}, false},
+		{"webhook", &discord.Message{Author: user, WebhookID: "9"}, false},
+		{"no author", &discord.Message{}, false},
 		{"nil", nil, false},
 	}
 	for _, c := range cases {
@@ -60,11 +60,11 @@ func TestCountsAsActivity(t *testing.T) {
 
 func TestJoinedAtFallsBackToNow(t *testing.T) {
 	now := time.Now()
-	if got := joinedAt(&discordgo.Member{}, now); !got.Equal(now) {
+	if got := joinedAt(&discord.Member{}, now); !got.Equal(now) {
 		t.Errorf("missing join time = %v, want now", got)
 	}
 	j := now.Add(-time.Hour)
-	if got := joinedAt(&discordgo.Member{JoinedAt: j}, now); !got.Equal(j) {
+	if got := joinedAt(&discord.Member{JoinedAt: j}, now); !got.Equal(j) {
 		t.Errorf("join time = %v, want %v", got, j)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/store"
@@ -22,7 +22,7 @@ var (
 
 // handleRegistration routes a message sent in a register channel to the step
 // the member is currently on.
-func (h *Handler) handleRegistration(s *discordgo.Session, m *discordgo.MessageCreate) {
+func (h *Handler) handleRegistration(s *discord.Session, m *discord.MessageCreate) {
 	defer h.LockUser(m.Author.ID)()
 
 	ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
@@ -60,8 +60,8 @@ func (h *Handler) handleRegistration(s *discordgo.Session, m *discordgo.MessageC
 }
 
 // stepSendEmail validates the submitted address and mails a fresh code.
-func (h *Handler) stepSendEmail(ctx context.Context, s *discordgo.Session,
-	author *discordgo.User, input string, reg *store.Registration) card {
+func (h *Handler) stepSendEmail(ctx context.Context, s *discord.Session,
+	author *discord.User, input string, reg *store.Registration) card {
 	email := cleanEmailInput(input)
 	result := func(state cardState) card { return card{userID: reg.UserID, state: state, email: email} }
 
@@ -136,7 +136,7 @@ func (h *Handler) stepSendEmail(ctx context.Context, s *discordgo.Session,
 // the attempt and telling moderators. A failed lookup counts as not banned: the
 // address still goes through the dedup check, and blocking every registration
 // on a database hiccup would be worse.
-func (h *Handler) emailBanned(ctx context.Context, s *discordgo.Session, reg *store.Registration, email string) bool {
+func (h *Handler) emailBanned(ctx context.Context, s *discord.Session, reg *store.Registration, email string) bool {
 	banned, err := h.st.IsEmailBanned(ctx, email)
 	if err != nil {
 		h.Log.Error("ban check failed", "error", err)
@@ -152,7 +152,7 @@ func (h *Handler) emailBanned(ctx context.Context, s *discordgo.Session, reg *st
 
 // reportUsedEmail records an attempt at a taken address and tells moderators
 // who holds it.
-func (h *Handler) reportUsedEmail(s *discordgo.Session, reg *store.Registration, email string, use store.EmailUse) {
+func (h *Handler) reportUsedEmail(s *discord.Session, reg *store.Registration, email string, use store.EmailUse) {
 	owner := "άγνωστο"
 	if use.UserID != nil {
 		owner = "<@" + *use.UserID + ">"
@@ -165,7 +165,7 @@ func (h *Handler) reportUsedEmail(s *discordgo.Session, reg *store.Registration,
 
 // stepAwaitingLink answers a member who types in a register channel opened
 // before channels became read-only, while a link is out.
-func (h *Handler) stepAwaitingLink(ctx context.Context, s *discordgo.Session, m *discordgo.MessageCreate, reg *store.Registration) {
+func (h *Handler) stepAwaitingLink(ctx context.Context, s *discord.Session, m *discord.MessageCreate, reg *store.Registration) {
 	if strings.Contains(m.Content, "@") {
 		h.postCard(s, m.ChannelID, h.stepSendEmail(ctx, s, m.Author, m.Content, reg))
 		return
@@ -184,7 +184,7 @@ func (h *Handler) stepAwaitingLink(ctx context.Context, s *discordgo.Session, m 
 // completeVerification finishes a registration whose link was accepted and
 // removes its channel. Failures are explained in the channel and returned, so
 // the link page can say what happened too.
-func (h *Handler) completeVerification(ctx context.Context, s *discordgo.Session,
+func (h *Handler) completeVerification(ctx context.Context, s *discord.Session,
 	guildID, channelID string, reg *store.Registration) error {
 
 	if reg.Email == nil {
@@ -254,7 +254,7 @@ func (h *Handler) completeVerification(ctx context.Context, s *discordgo.Session
 // address may have been claimed since it was submitted): a member must never
 // hold the role for an address the database attributes to someone else. The
 // caller must hold the member's lock.
-func (h *Handler) grantVerification(ctx context.Context, s *discordgo.Session,
+func (h *Handler) grantVerification(ctx context.Context, s *discord.Session,
 	guildID string, reg *store.Registration, email string) error {
 
 	roleID, ok := classifyEmail(email)
@@ -271,7 +271,7 @@ func (h *Handler) grantVerification(ctx context.Context, s *discordgo.Session,
 }
 
 // restartRegistration wipes the member's progress and replays the welcome.
-func (h *Handler) restartRegistration(s *discordgo.Session, channelID, userID, guildID string) error {
+func (h *Handler) restartRegistration(s *discord.Session, channelID, userID, guildID string) error {
 	defer h.LockUser(userID)()
 
 	ctx, cancel := h.CtxTimeout(bot.FlowTimeout)
@@ -294,7 +294,7 @@ func (h *Handler) restartRegistration(s *discordgo.Session, channelID, userID, g
 	// Channels opened before they became read-only switch over here.
 	ow := memberOverwrite(userID)
 	if err := s.ChannelPermissionSet(channelID, userID, ow.Type, ow.Allow, ow.Deny,
-		discordgo.WithContext(ctx)); err != nil {
+		discord.WithContext(ctx)); err != nil {
 		h.Log.Warn("restart: make channel read-only failed", "channel_id", channelID, "error", err)
 	}
 
@@ -323,8 +323,8 @@ func (h *Handler) adoptChannel(ctx context.Context, guildID, userID, channelID s
 // purgeChannel clears a register channel's history before replaying the flow.
 // Discord refuses to bulk-delete messages older than two weeks, so those are
 // left in place rather than failing the restart.
-func (h *Handler) purgeChannel(ctx context.Context, s *discordgo.Session, channelID string) {
-	msgs, err := s.ChannelMessages(channelID, 100, "", "", "", discordgo.WithContext(ctx))
+func (h *Handler) purgeChannel(ctx context.Context, s *discord.Session, channelID string) {
+	msgs, err := s.ChannelMessages(channelID, 100, "", "", "", discord.WithContext(ctx))
 	if err != nil {
 		h.Log.Warn("purge: list messages failed", "channel_id", channelID, "error", err)
 		return
@@ -339,7 +339,7 @@ func (h *Handler) purgeChannel(ctx context.Context, s *discordgo.Session, channe
 	if len(ids) == 0 {
 		return
 	}
-	if err := s.ChannelMessagesBulkDelete(channelID, ids, discordgo.WithContext(ctx)); err != nil {
+	if err := s.ChannelMessagesBulkDelete(channelID, ids, discord.WithContext(ctx)); err != nil {
 		h.Log.Warn("purge channel failed", "channel_id", channelID, "error", err)
 	}
 }

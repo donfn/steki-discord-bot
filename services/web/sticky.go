@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
+	"steki-bot/internal/discord"
 
 	"steki-bot/internal/bot"
 	"steki-bot/internal/dc"
@@ -70,16 +70,16 @@ func (h *Handler) stickyEnabled() bool {
 
 // bumpSticky notes new activity in a course channel: the sticky moves back
 // to the bottom once the channel goes quiet.
-func (h *Handler) bumpSticky(s *discordgo.Session, channelID string) {
+func (h *Handler) bumpSticky(s *discord.Session, channelID string) {
 	h.scheduleSticky(s, channelID, true, stickyQuiet)
 }
 
 // refreshSticky updates the count on a channel's sticky in place.
-func (h *Handler) refreshSticky(s *discordgo.Session, channelID string) {
+func (h *Handler) refreshSticky(s *discord.Session, channelID string) {
 	h.scheduleSticky(s, channelID, false, stickyEditLag)
 }
 
-func (h *Handler) scheduleSticky(s *discordgo.Session, channelID string, repost bool, delay time.Duration) {
+func (h *Handler) scheduleSticky(s *discord.Session, channelID string, repost bool, delay time.Duration) {
 	if !h.stickyEnabled() {
 		return
 	}
@@ -106,7 +106,7 @@ func (h *Handler) scheduleSticky(s *discordgo.Session, channelID string, repost 
 }
 
 // runSticky does a channel's pending sticky work.
-func (h *Handler) runSticky(s *discordgo.Session, channelID string) {
+func (h *Handler) runSticky(s *discord.Session, channelID string) {
 	q := &h.sticky
 	q.mu.Lock()
 	job := q.pending[channelID]
@@ -129,24 +129,24 @@ const stickyColor = 0xFFC900
 
 // stickyFlags mark the sticky as a components-only message, the one kind
 // Discord lets carry buttons with no text or embed, and as silent.
-const stickyFlags = discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsSuppressNotifications
+const stickyFlags = discord.MessageFlagsIsComponentsV2 | discord.MessageFlagsSuppressNotifications
 
 // stickyCard is the sticky's buttons for a count of member files. It is only
 // buttons: the card sits at the bottom of a busy channel, so it takes as
 // little room as it can.
-func stickyCard(count int) []discordgo.MessageComponent {
-	components := []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{
+func stickyCard(count int) []discord.MessageComponent {
+	components := []discord.MessageComponent{discord.ActionsRow{Components: []discord.MessageComponent{
+		discord.Button{
 			Label:    fmt.Sprintf("Προβολή υλικού μαθήματος (%d)", count),
-			Style:    discordgo.PrimaryButton,
+			Style:    discord.PrimaryButton,
 			CustomID: viewButtonID,
-			Emoji:    &discordgo.ComponentEmoji{Name: "📚"},
+			Emoji:    &discord.ComponentEmoji{Name: "📚"},
 		},
-		discordgo.Button{
+		discord.Button{
 			Label:    "Ανέβασμα υλικού",
-			Style:    discordgo.SecondaryButton,
+			Style:    discord.SecondaryButton,
 			CustomID: uploadButtonID,
-			Emoji:    &discordgo.ComponentEmoji{Name: "📤"},
+			Emoji:    &discord.ComponentEmoji{Name: "📤"},
 		},
 	}}}
 	return components
@@ -154,23 +154,23 @@ func stickyCard(count int) []discordgo.MessageComponent {
 
 // silentSend posts a sticky as a silent message and confirms Discord kept it
 // silent. Mentions are disabled too, though the text has none.
-func silentSend(ctx context.Context, s *discordgo.Session, channelID string, count int) (*discordgo.Message, error) {
-	return s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
+func silentSend(ctx context.Context, s *discord.Session, channelID string, count int) (*discord.Message, error) {
+	return s.ChannelMessageSendComplex(channelID, &discord.MessageSend{
 		Components:      stickyCard(count),
 		Flags:           stickyFlags,
-		AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}},
-	}, discordgo.WithContext(ctx))
+		AllowedMentions: &discord.MessageAllowedMentions{Parse: []discord.AllowedMentionType{}},
+	}, discord.WithContext(ctx))
 }
 
 // isSilent reports whether a sent message carries the no-notification flag.
-func isSilent(m *discordgo.Message) bool {
-	return m != nil && m.Flags&discordgo.MessageFlagsSuppressNotifications != 0
+func isSilent(m *discord.Message) bool {
+	return m != nil && m.Flags&discord.MessageFlagsSuppressNotifications != 0
 }
 
 // syncSticky brings a channel's sticky up to date. With repost it makes sure
 // the sticky is the newest message, sending a new copy if it is not; without,
 // it only edits the card in place.
-func (h *Handler) syncSticky(ctx context.Context, s *discordgo.Session, channelID string, repost bool) error {
+func (h *Handler) syncSticky(ctx context.Context, s *discord.Session, channelID string, repost bool) error {
 	unlock := h.sticky.locks.Lock(channelID)
 	defer unlock()
 
@@ -198,10 +198,10 @@ func (h *Handler) syncSticky(ctx context.Context, s *discordgo.Session, channelI
 
 	if old != "" {
 		if repost {
-			var last []*discordgo.Message
+			var last []*discord.Message
 			err := h.Retry(ctx, "sticky.last", func() error {
 				var err error
-				last, err = s.ChannelMessages(channelID, 1, "", "", "", discordgo.WithContext(ctx))
+				last, err = s.ChannelMessages(channelID, 1, "", "", "", discord.WithContext(ctx))
 				return err
 			})
 			if err != nil {
@@ -214,18 +214,18 @@ func (h *Handler) syncSticky(ctx context.Context, s *discordgo.Session, channelI
 		if !repost {
 			components := stickyCard(count)
 			// Empty content and embeds clear what older stickies carried.
-			_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			_, err := s.ChannelMessageEditComplex(&discord.MessageEdit{
 				ID:         old,
 				Channel:    channelID,
 				Content:    ptr(""),
-				Embeds:     &[]*discordgo.MessageEmbed{},
+				Embeds:     &[]*discord.MessageEmbed{},
 				Components: &components,
 				Flags:      stickyFlags,
-			}, discordgo.WithContext(ctx))
+			}, discord.WithContext(ctx))
 			if err == nil {
 				return nil
 			}
-			if !dc.IsMissingResource(err) && dc.APICode(err) != discordgo.ErrCodeUnknownMessage {
+			if !dc.IsMissingResource(err) && dc.APICode(err) != discord.ErrCodeUnknownMessage {
 				// Most likely an older sticky Discord will not turn into a
 				// buttons-only message; a new one replaces it.
 				h.Log.Warn("sticky: edit failed; posting a new one", "channel_id", channelID, "error", err)
@@ -252,7 +252,7 @@ func (h *Handler) syncSticky(ctx context.Context, s *discordgo.Session, channelI
 }
 
 // removeSticky takes down the sticky of a channel that should not have one.
-func (h *Handler) removeSticky(ctx context.Context, s *discordgo.Session, channelID, messageID string) error {
+func (h *Handler) removeSticky(ctx context.Context, s *discord.Session, channelID, messageID string) error {
 	if messageID == "" {
 		return nil
 	}
@@ -260,16 +260,16 @@ func (h *Handler) removeSticky(ctx context.Context, s *discordgo.Session, channe
 	return h.st.DeleteSticky(ctx, channelID)
 }
 
-func (h *Handler) deleteStickyMessage(ctx context.Context, s *discordgo.Session, channelID, messageID string) {
-	if err := s.ChannelMessageDelete(channelID, messageID, discordgo.WithContext(ctx)); err != nil &&
-		!dc.IsMissingResource(err) && dc.APICode(err) != discordgo.ErrCodeUnknownMessage {
+func (h *Handler) deleteStickyMessage(ctx context.Context, s *discord.Session, channelID, messageID string) {
+	if err := s.ChannelMessageDelete(channelID, messageID, discord.WithContext(ctx)); err != nil &&
+		!dc.IsMissingResource(err) && dc.APICode(err) != discord.ErrCodeUnknownMessage {
 		h.Log.Warn("sticky: delete message", "channel_id", channelID, "message_id", messageID, "error", err)
 	}
 }
 
 // disableStickies is the safety stop for a sticky that went out without the
 // silent flag: it is removed at once and no more are sent.
-func (h *Handler) disableStickies(s *discordgo.Session, channelID, messageID string) {
+func (h *Handler) disableStickies(s *discord.Session, channelID, messageID string) {
 	h.sticky.mu.Lock()
 	h.sticky.off = true
 	for _, job := range h.sticky.pending {
@@ -280,7 +280,7 @@ func (h *Handler) disableStickies(s *discordgo.Session, channelID, messageID str
 
 	ctx, cancel := h.Ctx()
 	defer cancel()
-	if err := s.ChannelMessageDelete(channelID, messageID, discordgo.WithContext(ctx)); err != nil {
+	if err := s.ChannelMessageDelete(channelID, messageID, discord.WithContext(ctx)); err != nil {
 		h.Log.Error("sticky: delete non-silent copy", "channel_id", channelID, "error", err)
 	}
 	h.Log.Error("sticky: silent sending does not work; stickies are off until restart", "channel_id", channelID)
@@ -291,7 +291,7 @@ func (h *Handler) disableStickies(s *discordgo.Session, channelID, messageID str
 // placeStickies makes sure every course channel has an up-to-date sticky at
 // its bottom, one channel at a time. It runs as the last step of
 // /materials scan.
-func (h *Handler) placeStickies(s *discordgo.Session) {
+func (h *Handler) placeStickies(s *discord.Session) {
 	guildID := h.GuildID()
 	if guildID == "" || !h.stickyEnabled() {
 		return
@@ -328,15 +328,15 @@ func (h *Handler) placeStickies(s *discordgo.Session) {
 // the one it tracks: old-design messages whose replacement or deletion failed,
 // and all of them in channels that no longer have a sticky. It looks at the
 // latest 100 messages.
-func (h *Handler) sweepStickies(ctx context.Context, s *discordgo.Session, channelID string) error {
+func (h *Handler) sweepStickies(ctx context.Context, s *discord.Session, channelID string) error {
 	keep, err := h.st.Sticky(ctx, channelID)
 	if err != nil && err != store.ErrNotFound {
 		return err
 	}
-	var msgs []*discordgo.Message
+	var msgs []*discord.Message
 	if err := h.Retry(ctx, "sticky.sweep", func() error {
 		var err error
-		msgs, err = s.ChannelMessages(channelID, 100, "", "", "", discordgo.WithContext(ctx))
+		msgs, err = s.ChannelMessages(channelID, 100, "", "", "", discord.WithContext(ctx))
 		return err
 	}); err != nil {
 		return err
@@ -352,14 +352,14 @@ func (h *Handler) sweepStickies(ctx context.Context, s *discordgo.Session, chann
 }
 
 // isStickyMessage reports whether m carries a sticky's buttons.
-func isStickyMessage(m *discordgo.Message) bool {
+func isStickyMessage(m *discord.Message) bool {
 	for _, c := range m.Components {
-		row, ok := c.(*discordgo.ActionsRow)
+		row, ok := c.(*discord.ActionsRow)
 		if !ok {
 			continue
 		}
 		for _, b := range row.Components {
-			if btn, ok := b.(*discordgo.Button); ok && (btn.CustomID == viewButtonID || btn.CustomID == uploadButtonID) {
+			if btn, ok := b.(*discord.Button); ok && (btn.CustomID == viewButtonID || btn.CustomID == uploadButtonID) {
 				return true
 			}
 		}
@@ -372,7 +372,7 @@ func isStickyMessage(m *discordgo.Message) bool {
 // without a sticky are left alone. It touches one message per channel and runs
 // only when a moderator asks (/materials stickies); it reports how many cards
 // it updated and how many it could not.
-func (h *Handler) updateStickies(s *discordgo.Session) (updated, failed int, err error) {
+func (h *Handler) updateStickies(s *discord.Session) (updated, failed int, err error) {
 	guildID := h.GuildID()
 	if guildID == "" {
 		return 0, 0, bot.ErrGuildUnknown
@@ -414,7 +414,7 @@ func ptr[T any](v T) *T { return &v }
 // to the card reaches the copies already in the channels. It edits one message
 // per course channel and notifies nobody. Nothing runs it by itself: use it
 // after a deploy that changed the card.
-func (h *Handler) cmdMaterialsStickies(s *discordgo.Session, i *discordgo.InteractionCreate, _ *discordgo.ApplicationCommandInteractionDataOption) {
+func (h *Handler) cmdMaterialsStickies(s *discord.Session, i *discord.InteractionCreate, _ *discord.ApplicationCommandInteractionDataOption) {
 	if !h.stickyEnabled() {
 		h.Reply(s, i, "Τα sticky είναι απενεργοποιημένα: δεν έχει ρυθμιστεί bucket, το bucket δεν απαντάει, ή σταμάτησαν για ασφάλεια.")
 		return
